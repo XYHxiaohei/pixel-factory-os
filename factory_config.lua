@@ -1,92 +1,105 @@
 -- ============================================================
--- 万能自动加工中心 · 独立硬件与工位位置配置文件 (factory_config.lua)
--- 以后更新主程序 code_artifact.lua 时，无需再重复填写这里的任何外设名！
--- 修改本文件后，在主控屏点右上角「刷新」即可热重载生效，不用重启电脑。
+-- Pixel Factory OS · Hardware & Workstation Configuration (factory_config.lua)
+-- 万能自动加工中心 · 独立硬件与工位位置配置文件
+--
+-- How to find peripheral IDs / 如何获取外设 ID：
+--   Connect machines via Wired Modems + Networking Cables, then right-click
+--   the Wired Modem on each block (it prints the ID in chat, e.g. "create:depot_0"),
+--   or run `peripherals` in the ComputerCraft terminal.
+--   Leave any unused station as "" to disable it.
+--   After editing, click [Refresh] on the main monitor to hot-reload (no reboot needed).
 -- ============================================================
 
 return {
-    -- [界面与无线设置]
-    ENABLE_CN_UI        =  fales,  -- 没装 UTF-8 模组的整合包请改成 false（全英文纯 ASCII 防乱码）
-    CN_CHAR_WIDTH       = 2,
-    WIRELESS_CHANNEL    = 6699,
+    -- [UI Language & Wireless / 界面语言与无线频道]
+    -- false = Pure ASCII English (default, works on ALL modpacks with zero garbled text)
+    -- true  = Chinese UI (requires the "CC: Tweaked Unicode Support" mod)
+    ENABLE_CN_UI        = false,
+    CN_CHAR_WIDTH       = 2,      -- Width per CJK char when ENABLE_CN_UI = true (2 = full-width)
+    WIRELESS_CHANNEL    = 6699,   -- Wireless/Ender Modem channel shared with factory_pad.lua (0-65535)
 
-    -- [仓储与流体] 保持空表 {} 自动扫描网线上的保险库/箱子/抽屉和流体储罐（已自动屏蔽机器）
+    -- [Storage & Fluid Tanks / 仓储与流体储罐]
+    -- Leave as {} to auto-scan all connected vaults, chests, barrels, drawers & fluid tanks.
+    -- 保持空表 {} 即可自动扫描网线上的保险库/箱子/抽屉和流体储罐（已自动屏蔽加工机器）
     STORAGE        = {},
     FLUID_TANKS    = {},
 
-    -- [机械动力应力计 & 转速计遥测] 留空 {} 自动扫描全网应力计/转速计
-    -- 如有多条独立产线想自定义中文名，可写成：{ { id = "Create_Stressometer_0", label = "主轴" } }
-    STRESSOMETERS  = {Create_Stressometer_2},
-    SPEEDOMETERS   = {Create_Speedometer_0},
+    -- [Create Stressometers & Speedometers / 机械动力应力计与转速计]
+    -- Leave as {} to auto-scan all connected gauges on the wired network.
+    -- Optional custom labels: { { id = "Create_Stressometer_0", label = "Main Shaft" } }
+    STRESSOMETERS  = {},
+    SPEEDOMETERS   = {},
 
-    -- [多屏分显设置]
-    MONITOR_MAIN   = "monitor_9",          -- 主控大屏（留空自动选第 1 块）
-    MONITOR_VAULT  = "",                   -- 仓储/流体副屏（留空自动选第 2 块）
+    -- [Monitors / 多屏分显设置]
+    MONITOR_MAIN   = "",          -- Main control monitor ID (e.g. "monitor_0"); "" = auto-pick 1st monitor
+    MONITOR_VAULT  = "",          -- Secondary vault/fluid monitor ID (e.g. "monitor_1"); "" = auto-pick 2nd
 
-    -- [指定出货 / 取货箱 & 独立自动吸货入库箱]
-    OUTPUT_CHEST   = "minecraft:barrel_1",
-    INPUT_CHEST    = "",                   -- 独立倒货入库箱（填木桶/箱子ID后每 2 秒自动静默吸进主仓库，留空不启用）
-    INTAKE_INTERVAL = 2,                   -- 入库箱后台吸货轮询间隔（秒）
+    -- [Output & Auto-Intake Chests / 出货箱与自动入库箱]
+    OUTPUT_CHEST   = "",          -- Output chest/barrel for finished orders & kits (e.g. "minecraft:barrel_0")
+    INPUT_CHEST    = "",          -- Optional auto-intake dump chest/barrel; "" = disabled
+    INTAKE_INTERVAL = 2,          -- Auto-intake polling interval in seconds / 入库箱轮询间隔（秒）
 
-    -- [台面核心工位]
-    DEPOT_DEPLOYER = "create:depot_1",     -- 机械手正下方的置物台
-    DEPLOYER       = "create:deployer_0",  -- 机械手本体
-    DEPOT_PRESS    = "create:depot_0",     -- 动力压板机下方的置物台
-    DEPOT_SPOUT    = "create:depot_4",     -- 注液器下方的置物台
-    SPOUT          = "create:spout_0",     -- 注液器本体
+    -- [Core Depot Workstations / 台面核心工位]
+    DEPOT_DEPLOYER = "",          -- Depot directly under the Mechanical Deployer (e.g. "create:depot_1")
+    DEPLOYER       = "",          -- Mechanical Deployer itself (e.g. "create:deployer_0")
+    DEPOT_PRESS    = "",          -- Depot under the Mechanical Press (e.g. "create:depot_0")
+    DEPOT_SPOUT    = "",          -- Depot under the Spout (e.g. "create:depot_4")
+    SPOUT          = "",          -- Spout itself (e.g. "create:spout_0")
 
-    -- [工作盆工位 + 烈焰人加热]
-    BASIN_COMPACT  = "create:basin_0",
-    BURNER_COMPACT = "createaddition:liquid_blaze_burner_0",
-    BASIN_MIXER    = "create:basin_1",
-    BURNER_MIXER   = "createaddition:liquid_blaze_burner_1",
+    -- [Basin Workstations & Blaze Burners / 工作盆工位与烈焰人燃烧室]
+    BASIN_COMPACT  = "",          -- Compacting Basin under Mechanical Press (e.g. "create:basin_0")
+    BURNER_COMPACT = "",          -- Blaze Burner under Compacting Basin (e.g. "createaddition:liquid_blaze_burner_0")
+    BASIN_MIXER    = "",          -- Mixing Basin under Mechanical Mixer (e.g. "create:basin_1")
+    BURNER_MIXER   = "",          -- Blaze Burner under Mixing Basin (e.g. "createaddition:liquid_blaze_burner_1")
 
-    -- [四个鼓风粒子加工置物台]
-    DEPOT_WASH     = "create:depot_6",     -- 鼓风水洗（水）
-    DEPOT_SMELT    = "create:depot_8",     -- 鼓风熔炼（岩浆）
-    DEPOT_SMOKE    = "create:depot_7",     -- 鼓风烟熏（营火/火）
-    DEPOT_HAUNT    = "create:depot_5",     -- 鼓风缠魂（灵魂火）
+    -- [Encased Fan Bulk Processing Depots / 四个鼓风粒子加工置物台]
+    DEPOT_WASH     = "",          -- Bulk Washing depot (Water / 鼓风水洗)
+    DEPOT_SMELT    = "",          -- Bulk Blasting depot (Lava / 鼓风熔炼)
+    DEPOT_SMOKE    = "",          -- Bulk Smoking depot (Campfire/Fire / 鼓风烟熏)
+    DEPOT_HAUNT    = "",          -- Bulk Haunting depot (Soul Fire / 鼓风缠魂)
 
-    -- [粉碎轮 & 动力锯：入料口 + 接货置物台]
-    CRUSHER_IN     = "create:chute_2",
-    CRUSHER_OUT    = "create:depot_9",
-    SAW_IN         = "create:saw_0",
-    SAW_OUT        = "create:depot_15",
+    -- [Crushing Wheels & Mechanical Saw / 粉碎轮与动力锯]
+    CRUSHER_IN     = "",          -- Chute/funnel feeding into Crushing Wheels (e.g. "create:chute_0")
+    CRUSHER_OUT    = "",          -- Output depot/chest catching crushed items (e.g. "create:depot_9")
+    SAW_IN         = "",          -- Mechanical Saw or input chute/belt (e.g. "create:saw_0")
+    SAW_OUT        = "",          -- Output depot/chest catching sawed items (e.g. "create:depot_10")
 
-      -- [5x5 动力合成器阵列（按从上到下第 1~5 行、从左到右第 1~5 列填入外设名，未接的格位留空 ""）]
+    -- [5x5 Mechanical Crafter Array / 5x5 动力合成器阵列]
+    -- Fill each slot from top-to-bottom (row 1..5), left-to-right (col 1..5).
+    -- Example: "create:mechanical_crafter_0". Leave unused slots as "".
     CRAFTER_GRID = {
-        { "create:mechanical_crafter_20", "create:mechanical_crafter_21", "create:mechanical_crafter_22", "create:mechanical_crafter_23", "create:mechanical_crafter_24" }, -- 第 1 行 (row=1, col=1..5)
-        { "create:mechanical_crafter_15", "create:mechanical_crafter_16", "create:mechanical_crafter_17", "create:mechanical_crafter_18", "create:mechanical_crafter_19" }, -- 第 2 行 (row=2, col=1..5)
-        { "create:mechanical_crafter_10", "create:mechanical_crafter_11", "create:mechanical_crafter_12", "create:mechanical_crafter_13", "create:mechanical_crafter_14" }, -- 第 3 行 (row=3, col=1..5)
-        { "create:mechanical_crafter_5", "create:mechanical_crafter_6", "create:mechanical_crafter_7", "create:mechanical_crafter_8", "create:mechanical_crafter_9" }, -- 第 4 行 (row=4, col=1..5)
-        { "create:mechanical_crafter_0", "create:mechanical_crafter_1", "create:mechanical_crafter_2", "create:mechanical_crafter_3", "create:mechanical_crafter_4" }, -- 第 5 行 (row=5, col=1..5)
+        { "", "", "", "", "" },   -- Row 1 (top,    col 1..5)
+        { "", "", "", "", "" },   -- Row 2 (        col 1..5)
+        { "", "", "", "", "" },   -- Row 3 (middle, col 1..5)
+        { "", "", "", "", "" },   -- Row 4 (        col 1..5)
+        { "", "", "", "", "" },   -- Row 5 (bottom, col 1..5)
     },
-    CRAFTER_OUT            = "create:depot_16", -- 动力合成器末端接货置物台/箱子外设名（如 "create:depot_16"）
-    CRAFTER_REDSTONE_RELAY = "redstone_relay_1", -- 可选：网线红石中继器外设名（如 "redstone_relay_0"）；留空则使用主机本体红石面
-    CRAFTER_REDSTONE_SIDE  = "top", -- 触发合成的红石脉冲方向（"top"|"bottom"|"left"|"right"|"front"|"back"，留空不发脉冲）
+    CRAFTER_OUT            = "",  -- Output depot/chest at the end of the Crafter chain (e.g. "create:depot_16")
+    CRAFTER_REDSTONE_RELAY = "",  -- Optional wired Redstone Relay ID (e.g. "redstone_relay_0"); "" = use computer side
+    CRAFTER_REDSTONE_SIDE  = "",  -- Redstone pulse side to trigger crafting ("top"|"bottom"|"left"|"right"|"front"|"back"; "" = off)
 
-    -- [烈焰人燃料设置]
-    USE_BURNER_FLUID = true,               -- true = 吸管灌岩浆；false = 喂煤/蛋糕
+    -- [Blaze Burner Fuel Settings / 烈焰人燃料设置]
+    USE_BURNER_FLUID = true,               -- true = pump lava via fluid tank; false = feed solid coal/blaze cake
     BURNER_FLUID     = "minecraft:lava",
     BURNER_FLUID_MB  = 100,
     FUEL_HEATED      = "minecraft:coal",
     FUEL_SUPERHEATED = "create:blaze_cake",
 
-    -- [语音与翻牌屏联动]
-    ENABLE_VOICE        = true,
+    -- [Voice & Flap Display Integration / 语音与翻牌屏联动]
+    ENABLE_VOICE        = true,            -- Lingua Peripherals / ChatBox voice announcements
     VOICE_RADIUS        = 48,
     VOICE_COOLDOWN      = 15,
-    ENABLE_FLAP_DISPLAY = true,
+    ENABLE_FLAP_DISPLAY = true,            -- Auto-sync order status to Create Display Boards
 
-    -- [运行与批量参数]
+    -- [Runtime & Batch Parameters / 运行与批量参数]
     BATCH_SIZE          = 16,
     POLL_INTERVAL       = 0.05,
     DEFAULT_TARGET      = 16,
     AUTO_CHECK_INTERVAL = 5,
     LOW_FLUID_PCT       = 15,
 
-    -- [原矿 / 耗材低库存警戒线（下矿提醒）] 低于阈值时副屏与平板桌面自动亮灯提醒
-    -- 也可在全仓检索选中任意物品，直接点库存旁的「警」按钮一键设/取消警戒线
+    -- [Low-Stock Alerts / 原矿与耗材低库存警戒线]
+    -- Highlights low items on the vault monitor and Pocket Pad; can also be toggled in-game.
     STOCK_ALERTS = {
         ["minecraft:iron_ingot"]   = 64,
         ["minecraft:copper_ingot"] = 64,
@@ -97,21 +110,22 @@ return {
         ["minecraft:andesite"]     = 128
     },
 
-    -- [被动产线红石开关 (库存阈值自动启停)]
-    -- 检测到指定矿物/物品库存低于 min 时自动启动产线，补到 stopAt（防抖滞回上限，不填则等于 min）时自动关闭！
-    -- target 支持两种写法：
-    --   1. 电脑本机六个面: "top" / "bottom" / "left" / "right" / "front" / "back"
-    --   2. 有线网络红石中继器 (CC 1.21.1 原生 Redstone Relay): "redstone_relay_0:top"（可接无限条产线！）
-    -- invert = false（默认）: 缺货时输出红石高电平 (true) -> 适合直接接高电平启动的红石信号发射器/开关
-    -- invert = true : 缺货时断开红石 (false)、满货时输出红石 (true) -> 完美直连机械动力「离合器 (Clutch)」，省一个反相器！
+    -- [Passive-Line Redstone Switches / 被动产线红石开关（库存阈值自动启停）]
+    -- Turns a farm/line ON when stock < min, and OFF when stock >= stopAt (hysteresis).
+    -- target formats:
+    --   1. Computer side: "top" | "bottom" | "left" | "right" | "front" | "back"
+    --   2. Wired Redstone Relay (CC 1.21.1): "redstone_relay_0:top"
+    -- invert = false : outputs high redstone when low on stock (active-high switch)
+    -- invert = true  : outputs low redstone when low on stock (ideal for Create Clutch!)
     REDSTONE_RULES = {
-        -- 取消下面注释并改成你的面或中继器外设名即可启用：
-        -- { name = "刷铁产线", en = "Iron Line",  item = "minecraft:iron_ingot",  min = 128, stopAt = 256, target = "back",                  invert = true  },
-        -- { name = "刷金产线", en = "Gold Line",  item = "minecraft:gold_ingot",  min = 64,  stopAt = 192, target = "redstone_relay_0:top",  invert = true  },
-         { name = "圆石产线", en = "Cobble Gen", item = "minecraft:cobblestone", min = 256, stopAt = 512, target = "redstone_relay_2:top", invert = false },
+        -- Uncomment and replace target with your computer side or redstone_relay ID:
+        -- { name = "刷铁产线", en = "Iron Line",  item = "minecraft:iron_ingot",  min = 128, stopAt = 256, target = "back",                 invert = true  },
+        -- { name = "刷金产线", en = "Gold Line",  item = "minecraft:gold_ingot",  min = 64,  stopAt = 192, target = "redstone_relay_0:top", invert = true  },
+        -- { name = "圆石产线", en = "Cobble Gen", item = "minecraft:cobblestone", min = 256, stopAt = 512, target = "redstone_relay_1:top", invert = false },
     },
 
-    -- [施工套装 Presets] 在副屏/平板「施工套装」里一键整包取货到出货箱（也可在游戏里点「录箱为套装」直接录制）
+    -- [Builder Loadout Presets / 施工套装预设]
+    -- One-click withdraw to OUTPUT_CHEST from Vault Monitor or Pocket Pad.
     LOADOUT_PRESETS = {
         {
             name = "动力传动包", en = "Kinetic Kit",

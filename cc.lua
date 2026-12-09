@@ -11,9 +11,10 @@ local dfpwm = require("cc.audio.dfpwm")
 
 -- [1. 全局配置] 只需按需修改这里
 local CONFIG = {
-    -- [CC: Tweaked Unicode Support 中文界面开关]
-    -- 已装中文/UTF-8 模组保持 true 显示全中文；未装时改为 false（纯英文零乱码）
-    ENABLE_CN_UI       = true,
+    -- [UI Language / 界面语言开关]
+    -- false = Pure ASCII English (default, zero garbled text without Unicode mod)
+    -- true  = Chinese UI (requires "CC: Tweaked Unicode Support" mod)
+    ENABLE_CN_UI       = false,
     CN_CHAR_WIDTH      = 2,      -- 中文字符占宽（默认 2 格全角；若字体偏窄改 1）
 
     -- 角色设置："host" | "receiver" | "remote"
@@ -44,9 +45,11 @@ local CONFIG = {
 
     -- [云端歌单自动同步] 填你的 music_list.lua 直链（GitHub/Gitee 纯文本，仅几百字节！）
     -- 每次开机或点击「刷新/Scan」都会自动拉取最新歌单，音频走直链流式播放，0 字节不占电脑硬盘！
-    -- [Hugging Face 存储桶自动扫歌] 填 "用户名/桶名"（需公开 Public）
-    -- 开机或点「刷新/Scan」自动拉取桶里全部 .dfpwm 歌曲，彻底免写歌单、0 字节不占硬盘！
-    HF_BUCKET          = "YXHxaio/box",
+    -- [Hugging Face Storage Bucket Auto-Scan / Hugging Face 存储桶自动扫歌]
+    -- Fill with your public bucket as "username/bucket_name" (e.g. "yourname/my-music")
+    -- Auto-scans all .dfpwm tracks on boot/Scan and streams directly (0 bytes local storage).
+    -- Leave as "" to use local /music folder or PLAYLIST_URL instead.
+    HF_BUCKET          = "",
 
     PLAYLIST_URL       = "",
     PLAYLIST_FILE      = "/music_list.lua",

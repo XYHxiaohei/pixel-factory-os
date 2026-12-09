@@ -8,7 +8,7 @@
 -- ============================================================
 
 local CONFIG = {
-    ENABLE_CN_UI    = true, -- 中文界面开关（已装 CC: Tweaked Unicode Support 设为 true）
+    ENABLE_CN_UI    = false, -- UI language: false = English (default), true = Chinese (requires Unicode Support mod)
     CN_CHAR_WIDTH   = 2,    -- 中文字符占宽（默认 2 格全角；若字体偏窄改 1）
     FACTORY_CHANNEL = 6699, -- 工厂主机无线频道
     MUSIC_CHANNEL   = 6688, -- 点唱机主机无线频道
