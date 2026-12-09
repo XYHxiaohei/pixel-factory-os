@@ -6,7 +6,7 @@
 
 return {
     -- [界面与无线设置]
-    ENABLE_CN_UI        = true,  -- 没装 UTF-8 模组的整合包请改成 false（全英文纯 ASCII 防乱码）
+    ENABLE_CN_UI        = false,  -- 没装 UTF-8 模组的整合包请改成 false（全英文纯 ASCII 防乱码）
     CN_CHAR_WIDTH       = 2,
     WIRELESS_CHANNEL    = 6699,
 
