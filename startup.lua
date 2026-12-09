@@ -59,6 +59,13 @@ sleep(BOOT_DELAY_SEC)
 
 while true do
     local env = setmetatable({ shell = shell, multishell = multishell }, { __index = _G })
+    local okReq, ccReq = pcall(require, "cc.require")
+    if okReq and ccReq and ccReq.make then
+        env.require, env.package = ccReq.make(env, fs.getDir(target))
+    elseif require then
+        env.require = require
+        env.package = package
+    end
     local fn, loadErr = loadfile(target, "t", env)
     local ok, runErr = false, loadErr
     if fn then
