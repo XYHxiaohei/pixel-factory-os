@@ -14,11 +14,25 @@ local CONFIG = {
     -- [UI Language / 界面语言开关]
     -- false = Pure ASCII English (default, zero garbled text without Unicode mod)
     -- true  = Chinese UI (requires "CC: Tweaked Unicode Support" mod)
-    ENABLE_CN_UI       = false,
+    ENABLE_CN_UI       = true,
     CN_CHAR_WIDTH      = 2,      -- 中文字符占宽（默认 2 格全角；若字体偏窄改 1）
 
     -- 角色设置："host" | "receiver" | "remote"
     ROLE               = "host",
+
+    -- [Display / 单屏显示设置]
+    -- MONITOR_NAME = ""           : 自动绑定第一个检测到的外接显示器
+    -- MONITOR_NAME = "monitor_0"  : 锁定唯一外接显示器（避免抢占有线网络上的其他大屏）
+    -- MONITOR_ONLY = true         : 仅在外接大屏渲染完整界面，电脑本体只显示精简状态提示（未接大屏或口袋电脑时自动回退到本体）
+    MONITOR_NAME       = "monitor_1",
+    MONITOR_ONLY       = true,
+    TOUCH_DEBOUNCE     = 0.16,   -- 160ms 大屏防抖，防止贴脸+网线双触发
+
+    -- [Speakers / 扬声器黑白名单设置]
+    -- SPEAKER_NAMES   = {}  : 留空则自动使用所有已连接的扬声器；填入如 {"speaker_0", "speaker_1"} 则只用指定扬声器
+    -- IGNORE_SPEAKERS = {}  : 排除不想让播放器使用的扬声器，例如 {"speaker_2"}
+    SPEAKER_NAMES      = {},
+    IGNORE_SPEAKERS    = {},
 
     -- 放入无线/末影口袋电脑时，是否自动识别为遥控器（true = 自动切换，免改代码）
     AUTO_POCKET_REMOTE = true,
@@ -243,9 +257,11 @@ if CONFIG.AUTO_POCKET_REMOTE and pocket ~= nil then
 end
 
 local speakers = {}
+local speakerNames = {}
 local narrators = {}
 local flapDisplays = {}
 local monitor = nil
+local monitorName = nil
 local wirelessModem = nil
 local buffers = {}
 
@@ -273,6 +289,7 @@ local state = {
     wavePhase   = 0,
     termBtns    = {},
     monBtns     = {},
+    lastTouch   = {},
     hostSynced  = false
 }
 
@@ -306,28 +323,61 @@ local function applyAllPalettes()
     if monitor then applyPalette(monitor) end
 end
 
+local function toNameSet(list)
+    local set, count = {}, 0
+    if type(list) == "table" then
+        for _, v in ipairs(list) do
+            if type(v) == "string" and v ~= "" then
+                set[v] = true
+                count = count + 1
+            end
+        end
+    end
+    return set, count
+end
+
 local function scanPeripherals()
     speakers = {}
+    speakerNames = {}
     narrators = {}
     flapDisplays = {}
     monitor = nil
+    monitorName = nil
     wirelessModem = nil
+
+    local allowSpk, allowSpkCount = toNameSet(CONFIG.SPEAKER_NAMES)
+    local ignoreSpk = toNameSet(CONFIG.IGNORE_SPEAKERS)
+    local function canUseSpeaker(name)
+        if ignoreSpk[name] then return false end
+        if allowSpkCount > 0 and not allowSpk[name] then return false end
+        return true
+    end
+
+    local wantedMon = (type(CONFIG.MONITOR_NAME) == "string") and CONFIG.MONITOR_NAME:gsub("^%s+", ""):gsub("%s+$", "") or ""
+    if wantedMon ~= "" and peripheral.isPresent(wantedMon) and peripheral.getType(wantedMon) == "monitor" then
+        monitor = peripheral.wrap(wantedMon)
+        if monitor then
+            monitorName = wantedMon
+        end
+    end
 
     for _, name in ipairs(peripheral.getNames()) do
         local pType = peripheral.getType(name)
         local p = peripheral.wrap(name)
         if p then
-            if pType == "speaker" then
-                table.insert(speakers, p)
-            elseif pType == "narrator" or pType == "creative_narrator" or pType == "linguaperipherals:narrator" or p.playVoice or p.globalVoice then
+            local isNarrator = (pType == "narrator" or pType == "creative_narrator" or pType == "linguaperipherals:narrator" or p.playVoice ~= nil or p.globalVoice ~= nil)
+            local isSpeaker = ((peripheral.hasType and peripheral.hasType(name, "speaker")) or pType == "speaker" or type(p.playAudio) == "function")
+            if isNarrator then
                 table.insert(narrators, p)
-                if p.playAudio then
-                    table.insert(speakers, p)
-                end
-            elseif pType == "flap_display" or pType == "create:display_board" then
+            end
+            if isSpeaker and canUseSpeaker(name) then
+                table.insert(speakers, p)
+                table.insert(speakerNames, name)
+            elseif not isNarrator and (pType == "flap_display" or pType == "create:display_board") then
                 table.insert(flapDisplays, p)
-            elseif pType == "monitor" and not monitor then
+            elseif pType == "monitor" and not monitor and wantedMon == "" then
                 monitor = p
+                monitorName = name
             elseif pType == "modem" and p.isWireless and p.isWireless() then
                 if not wirelessModem then
                     wirelessModem = p
@@ -1040,11 +1090,42 @@ local function renderTo(key, target, renderFn)
     end)
 end
 
+local function drawTermStandby()
+    state.termBtns = {}
+    pcall(function()
+        term.setBackgroundColor(colors.black)
+        term.setTextColor(colors.lime)
+        term.clear()
+        term.setCursorPos(2, 2)
+        term.write("Pixel Music  [Monitor Only]")
+        term.setTextColor(colors.cyan)
+        term.setCursorPos(2, 4)
+        term.write("Monitor : " .. tostring(monitorName or "none"))
+        term.setTextColor(colors.lightBlue)
+        term.setCursorPos(2, 5)
+        local spkList = (#speakerNames > 0) and table.concat(speakerNames, ", ") or "none"
+        term.write("Speakers: " .. #speakers .. " (" .. utf8Truncate(spkList, 28) .. ")")
+        term.setTextColor(colors.white)
+        term.setCursorPos(2, 6)
+        local song = state.songs[state.playingIdx]
+        local title = song and song.name or "Idle"
+        term.write("Track   : " .. utf8Truncate(title, 36))
+        term.setTextColor(colors.brown)
+        term.setCursorPos(2, 8)
+        term.write("Keys: [Q] Quit  [T] Theme  [L] Lang")
+    end)
+end
+
 local function drawUI()
     local fn = (role == "receiver") and renderReceiver or renderHostOrRemote
-    renderTo("term", term, fn)
-    if monitor then
+    if monitor and CONFIG.MONITOR_ONLY then
         renderTo("monitor", monitor, fn)
+        drawTermStandby()
+    else
+        renderTo("term", term, fn)
+        if monitor then
+            renderTo("monitor", monitor, fn)
+        end
     end
 end
 
@@ -1477,10 +1558,17 @@ local function uiAndNetworkLoop()
         local ev, p1, p2, p3, p4 = os.pullEvent()
 
         if ev == "monitor_touch" then
-            for _, b in ipairs(state.monBtns) do
-                if p2 >= b.x1 and p2 <= b.x2 and p3 >= b.y1 and p3 <= b.y2 then
-                    handleButtonClick(b.id)
-                    break
+            if monitor and p1 == monitorName then
+                for _, b in ipairs(state.monBtns) do
+                    if p2 >= b.x1 and p2 <= b.x2 and p3 >= b.y1 and p3 <= b.y2 then
+                        local now = os.clock()
+                        local debounce = CONFIG.TOUCH_DEBOUNCE or 0.16
+                        if not state.lastTouch[b.id] or (now - state.lastTouch[b.id]) >= debounce then
+                            state.lastTouch[b.id] = now
+                            handleButtonClick(b.id)
+                        end
+                        break
+                    end
                 end
             end
         elseif ev == "mouse_click" then
@@ -1493,9 +1581,18 @@ local function uiAndNetworkLoop()
         elseif ev == "mouse_scroll" and role ~= "receiver" then
             moveSelection(p1)
             drawUI()
-        elseif ev == "monitor_resize" or ev == "term_resize" then
+        elseif ev == "monitor_resize" then
+            if monitor and p1 == monitorName then
+                buffers = {}
+                applyAllPalettes()
+                drawUI()
+            end
+        elseif ev == "term_resize" then
             buffers = {}
             applyAllPalettes()
+            drawUI()
+        elseif ev == "peripheral" or ev == "peripheral_detach" then
+            scanPeripherals()
             drawUI()
         elseif ev == "key" then
             if p1 == keys.q then

@@ -116,14 +116,17 @@ end
 
 FN.loadExternalConfig()
 
+MOD_CN = MOD_CN or {}
+
 function FN.loadExternalDict()
-    local newCN, newItem, newFluid = {}, {}, {}
+    local newCN, newItem, newFluid, newMod = {}, {}, {}, {}
 
     local function mergeDictTable(res)
         if type(res) ~= "table" then return end
         local isStructured = (type(res.ITEM_CN) == "table")
             or (type(res.CN_NAMES) == "table")
             or (type(res.FLUID_CN) == "table")
+            or (type(res.MOD_CN) == "table")
         if isStructured then
             if type(res.CN_NAMES) == "table" then
                 for k, v in pairs(res.CN_NAMES) do newCN[k] = v end
@@ -134,25 +137,37 @@ function FN.loadExternalDict()
             if type(res.FLUID_CN) == "table" then
                 for k, v in pairs(res.FLUID_CN) do newFluid[k] = v end
             end
+            if type(res.MOD_CN) == "table" then
+                for k, v in pairs(res.MOD_CN) do newMod[tostring(k):lower()] = v end
+            end
         else
             -- 兼容扁平表格式（如网页 JAR 提取器直接导出的 /dicts/<mod>.lua）
             for k, v in pairs(res) do
                 if type(k) == "string" and type(v) == "string" then
-                    local fk, fmod, fname = k:match("^(fluid_type)%.([^.]+)%.(.+)$")
-                    if not fk then fk, fmod, fname = k:match("^(fluid)%.([^.]+)%.(.+)$") end
-                    if fk and fmod and fname then
-                        local fid = fmod .. ":" .. fname
-                        newFluid[fid] = v
-                        newItem[fid] = v
+                    local mk = k:match("^mod%.(.+)$")
+                    if mk and mk ~= "" then
+                        newMod[mk:lower()] = v
                     else
-                        local ik, imod, iname = k:match("^(item)%.([^.]+)%.(.+)$")
-                        if not ik then ik, imod, iname = k:match("^(block)%.([^.]+)%.(.+)$") end
-                        if ik and imod and iname then
-                            newItem[imod .. ":" .. iname] = v
-                        elseif k:find(":", 1, true) then
-                            newItem[k] = v
+                        local ig = k:match("^itemGroup%.([^.]+)$") or k:match("^creativetab%.([^.]+)$")
+                        if ig and ig ~= "" and not newMod[ig:lower()] then
+                            newMod[ig:lower()] = v
+                        end
+                        local fk, fmod, fname = k:match("^(fluid_type)%.([^.]+)%.(.+)$")
+                        if not fk then fk, fmod, fname = k:match("^(fluid)%.([^.]+)%.(.+)$") end
+                        if fk and fmod and fname then
+                            local fid = fmod .. ":" .. fname
+                            newFluid[fid] = v
+                            newItem[fid] = v
                         else
-                            newCN[k] = v
+                            local ik, imod, iname = k:match("^(item)%.([^.]+)%.(.+)$")
+                            if not ik then ik, imod, iname = k:match("^(block)%.([^.]+)%.(.+)$") end
+                            if ik and imod and iname then
+                                newItem[imod .. ":" .. iname] = v
+                            elseif k:find(":", 1, true) then
+                                newItem[k] = v
+                            else
+                                newCN[k] = v
+                            end
                         end
                     end
                 end
@@ -209,6 +224,7 @@ function FN.loadExternalDict()
         CN_NAMES = newCN
         ITEM_CN  = newItem
         FLUID_CN = newFluid
+        MOD_CN   = newMod
         return true, nil
     end
     return false, baseErr
@@ -2014,6 +2030,7 @@ function FN.broadcastState(includeRecipes, force)
     local pkt = {
         kind          = "factory_state",
         hostMode      = uiState.mode,
+        modLabels     = MOD_CN,
         outputDest    = uiState.outputDest,
         hasChest      = FN.hasOutputChest(),
         storages      = #STORAGES,
@@ -2137,16 +2154,35 @@ end
 function FN.getRecipeModLabel(modId)
     if modId == "fav" then return tr("*Fav", "★收藏") end
     if modId == "all" then return tr("All", "全部") end
+    local low = tostring(modId or ""):lower()
+    if CONFIG.ENABLE_CN_UI and type(MOD_CN) == "table" and MOD_CN[low] then
+        return MOD_CN[low]
+    end
     local cnMap = {
-        minecraft          = "原版",
-        create             = "机械动力",
-        createaddition     = "新纪元",
-        farmersdelight     = "农夫乐事",
-        aeronautics        = "航空学",
-        create_aeronautics = "航空学",
-        computercraft      = "电脑",
-        mekanism           = "通用机械",
-        ae2                = "应用能源",
+        minecraft                   = "原版",
+        create                      = "机械动力",
+        createaddition              = "新纪元",
+        createdieselgenerators      = "柴油动力",
+        create_connected            = "机械连接",
+        create_enchantment_industry = "附魔工业",
+        create_new_age              = "机械新纪元",
+        create_steam_n_rails        = "蒸汽铁轨",
+        railways                    = "蒸汽铁轨",
+        farmersdelight              = "农夫乐事",
+        farm_and_charm              = "农庄物语",
+        kaleidoscope_cookery        = "森罗物语",
+        aeronautics                 = "航空学",
+        create_aeronautics          = "航空学",
+        computercraft               = "电脑",
+        cc_tweaked                  = "电脑",
+        linguaperipherals           = "语言外设",
+        advancedperipherals         = "高级外设",
+        sophisticatedstorage        = "精妙存储",
+        sophisticatedbackpacks      = "精妙背包",
+        storagedrawers              = "储物抽屉",
+        toms_storage                = "汤姆存储",
+        mekanism                    = "通用机械",
+        ae2                         = "应用能源",
     }
     local enMap = {
         minecraft          = "MC",
@@ -2157,9 +2193,9 @@ function FN.getRecipeModLabel(modId)
         create_aeronautics = "Aero",
         computercraft      = "CC",
     }
-    if CONFIG.ENABLE_CN_UI and cnMap[modId] then return cnMap[modId] end
-    if enMap[modId] then return enMap[modId] end
-    local pretty = modId:sub(1, 1):upper() .. modId:sub(2)
+    if CONFIG.ENABLE_CN_UI and cnMap[low] then return cnMap[low] end
+    if enMap[low] then return enMap[low] end
+    local pretty = low:sub(1, 1):upper() .. low:sub(2)
     return (#pretty > 8) and pretty:sub(1, 8) or pretty
 end
 
@@ -2511,6 +2547,72 @@ local function drawButton(win, btns, id, x, y, w, label, bg, fg, h)
     end
 end
 
+function FN.drawSlidingModBar(win, btns, modList, activeMod, xStart, xEnd, y, opts)
+    if not modList or #modList == 0 then return end
+    local items = {}
+    local actIdx = 1
+    local totalW = 0
+    for i, mid in ipairs(modList) do
+        local lbl = opts.labelFn(mid)
+        local w = utf8Width(lbl) + (opts.pad and 2 or 0)
+        items[i] = { mid = mid, lbl = lbl, w = w }
+        if mid == activeMod then actIdx = i end
+        totalW = totalW + w + ((i > 1) and 1 or 0)
+    end
+
+    local availW = xEnd - xStart + 1
+    if totalW <= availW then
+        local cx = xStart
+        for _, it in ipairs(items) do
+            local isAct = (it.mid == activeMod)
+            local txt = opts.pad and (" " .. it.lbl .. " ") or it.lbl
+            drawButton(win, btns, opts.btnPrefix .. it.mid, cx, y, it.w, txt, opts.bgFn(it.mid, isAct), opts.fgFn(it.mid, isAct))
+            cx = cx + it.w + 1
+        end
+        return
+    end
+
+    local rx = xEnd - 3
+    local function calcEnd(sIdx)
+        local cx = (sIdx > 1) and (xStart + 3) or xStart
+        local lastI = sIdx - 1
+        for i = sIdx, #items do
+            if cx + items[i].w - 1 <= rx then
+                cx = cx + items[i].w + 1
+                lastI = i
+            else
+                break
+            end
+        end
+        if lastI < sIdx then lastI = sIdx end
+        return lastI
+    end
+
+    local startIdx = 1
+    while startIdx < actIdx do
+        local endI = calcEnd(startIdx)
+        if actIdx <= endI then break end
+        startIdx = startIdx + 1
+    end
+
+    local endIdx = calcEnd(startIdx)
+    if startIdx > 1 then
+        drawButton(win, btns, opts.prevId, xStart, y, 2, "\17", colors.blue, colors.white)
+    end
+
+    local cx = (startIdx > 1) and (xStart + 3) or xStart
+    for i = startIdx, endIdx do
+        local it = items[i]
+        local isAct = (it.mid == activeMod)
+        local drawW = math.min(it.w, math.max(2, rx - cx + 1))
+        local txt = opts.pad and (" " .. it.lbl .. " ") or it.lbl
+        drawButton(win, btns, opts.btnPrefix .. it.mid, cx, y, drawW, txt, opts.bgFn(it.mid, isAct), opts.fgFn(it.mid, isAct))
+        cx = cx + drawW + 1
+    end
+
+    drawButton(win, btns, opts.nextId, xEnd - 1, y, 2, "\16", colors.blue, colors.white)
+end
+
 local function drawCardHeader(win, x, y, w, title, rightTxt, rightFg, accentCol)
     FN.fillRect(win, x, y, w, 1, colors.lightGray)
     win.setCursorPos(x, y)
@@ -2779,25 +2881,15 @@ function FN.renderMenu(win, w, h, btns)
         -- 模组归类与收藏筛选栏（最外层默认显示 ★收藏，可一键切「全部」或按模组归类）
         local modBarY = topY + 2
         local modList = FN.getRecipeMods()
-        local mx = leftX + 1
-        local maxMx = leftX + leftW - 4
-        local modOverflow = false
-        for _, mid in ipairs(modList) do
-            local isAct = ((uiState.recipeModFilter or "fav") == mid)
-            local lbl = FN.getRecipeModLabel(mid)
-            local lw = utf8Width(lbl) + 2
-            if mx + lw - 1 <= maxMx then
-                local bg = isAct and ((mid == "fav") and colors.yellow or colors.lime) or colors.lightGray
-                local fg = isAct and colors.black or colors.white
-                drawButton(win, btns, "rmod_" .. mid, mx, modBarY, lw, " " .. lbl .. " ", bg, fg)
-                mx = mx + lw + 1
-            else
-                modOverflow = true
-            end
-        end
-        if modOverflow then
-            drawButton(win, btns, "rmod_cycle", leftX + leftW - 3, modBarY, 2, "\16", colors.blue, colors.white)
-        end
+        FN.drawSlidingModBar(win, btns, modList, uiState.recipeModFilter or "fav", leftX + 1, leftX + leftW - 2, modBarY, {
+            btnPrefix = "rmod_",
+            prevId    = "rmod_prev",
+            nextId    = "rmod_cycle",
+            pad       = true,
+            labelFn   = function(mid) return FN.getRecipeModLabel(mid) end,
+            bgFn      = function(mid, isAct) return isAct and ((mid == "fav") and colors.yellow or colors.lime) or colors.lightGray end,
+            fgFn      = function(_, isAct) return isAct and colors.black or colors.white end,
+        })
 
         local curModF = uiState.recipeModFilter or "fav"
         local showFolders = (curModF ~= "fav") and (not hasQ) and (uiState.recipeSubCat == nil)
@@ -3073,26 +3165,16 @@ function FN.renderMenu(win, w, h, btns)
         local listTop = 3
         local modBarY = listTop
         local modList = FN.getRecipeMods()
-        local nmx = 1
-        local nMaxX = w - 3
-        local nOverflow = false
         FN.fillRect(win, 1, modBarY, w, 1, colors.black)
-        for _, mid in ipairs(modList) do
-            local isAct = ((uiState.recipeModFilter or "fav") == mid)
-            local lbl = FN.getRecipeModLabel(mid)
-            local lw = utf8Width(lbl)
-            if nmx + lw - 1 <= nMaxX then
-                drawButton(win, btns, "rmod_" .. mid, nmx, modBarY, lw, lbl,
-                    isAct and ((mid == "fav") and colors.yellow or colors.lime) or colors.gray,
-                    isAct and colors.black or colors.white)
-                nmx = nmx + lw + 1
-            else
-                nOverflow = true
-            end
-        end
-        if nOverflow then
-            drawButton(win, btns, "rmod_cycle", w - 2, modBarY, 2, "\16", colors.blue, colors.white)
-        end
+        FN.drawSlidingModBar(win, btns, modList, uiState.recipeModFilter or "fav", 1, w - 1, modBarY, {
+            btnPrefix = "rmod_",
+            prevId    = "rmod_prev",
+            nextId    = "rmod_cycle",
+            pad       = false,
+            labelFn   = function(mid) return FN.getRecipeModLabel(mid) end,
+            bgFn      = function(mid, isAct) return isAct and ((mid == "fav") and colors.yellow or colors.lime) or colors.gray end,
+            fgFn      = function(_, isAct) return isAct and colors.black or colors.white end,
+        })
 
         listTop = listTop + 1
         local listRows = math.max(3, h - 9)
@@ -3694,25 +3776,15 @@ renderVault = function(win, w, h, btns, isSideScreen)
             vCatOn and colors.black or colors.white)
 
         local vMods = uiState.vaultMods or { "all" }
-        local vmx = 2
-        local vMaxX = w - rightReserved - 3
-        local vModOverflow = false
-        for _, mid in ipairs(vMods) do
-            local isAct = ((uiState.vaultModFilter or "all") == mid)
-            local lbl = (mid == "all") and tr("All", "全部") or FN.getRecipeModLabel(mid)
-            local lw = utf8Width(lbl) + 2
-            if vmx + lw - 1 <= vMaxX then
-                drawButton(win, btns, "v_mod_set_" .. mid, vmx, 3, lw, " " .. lbl .. " ",
-                    isAct and colors.cyan or colors.gray,
-                    isAct and colors.black or colors.white)
-                vmx = vmx + lw + 1
-            else
-                vModOverflow = true
-            end
-        end
-        if vModOverflow then
-            drawButton(win, btns, "v_mod_filter", vMaxX + 1, 3, 2, "\16", colors.blue, colors.white)
-        end
+        FN.drawSlidingModBar(win, btns, vMods, uiState.vaultModFilter or "all", 2, w - rightReserved - 1, 3, {
+            btnPrefix = "v_mod_set_",
+            prevId    = "v_mod_prev",
+            nextId    = "v_mod_filter",
+            pad       = true,
+            labelFn   = function(mid) return (mid == "all") and tr("All", "全部") or FN.getRecipeModLabel(mid) end,
+            bgFn      = function(_, isAct) return isAct and colors.cyan or colors.gray end,
+            fgFn      = function(_, isAct) return isAct and colors.black or colors.white end,
+        })
 
         local filtered = FN.getFilteredVaultItems()
         local selItem = nil
@@ -4685,16 +4757,17 @@ function FN.handleRunEvent(ev, p1, p2, p3, p4)
                             local _, msg = FN.toggleItemAlert(uiState.vaultSelId, uiState.vaultQty)
                             FN.setToast(msg, 2.5)
                         elseif b.id == "v_tab_kit" then uiState.vaultSubTab = "kits" FN.refreshVaultIndex()
-                        elseif b.id == "v_mod_filter" then
+                        elseif b.id == "v_mod_filter" or b.id == "v_mod_prev" then
                             local mods = uiState.vaultMods or { "all" }
                             local cur = 1
                             for idx, m in ipairs(mods) do if m == uiState.vaultModFilter then cur = idx break end end
-                            uiState.vaultModFilter = mods[(cur % #mods) + 1] or "all"
-                            uiState.vaultSubCat = (uiState.vaultModFilter ~= "all") and "FOLDERS" or nil
+                            local nxt = (b.id == "v_mod_prev") and (((cur - 2) % #mods) + 1) or ((cur % #mods) + 1)
+                            uiState.vaultModFilter = mods[nxt] or "all"
+                            if uiState.vaultSubCat ~= nil then uiState.vaultSubCat = "FOLDERS" end
                             uiState.vaultPage = 1
                         elseif b.id:sub(1, 10) == "v_mod_set_" then
                             uiState.vaultModFilter = b.id:sub(11)
-                            uiState.vaultSubCat = (uiState.vaultModFilter ~= "all") and "FOLDERS" or nil
+                            if uiState.vaultSubCat ~= nil then uiState.vaultSubCat = "FOLDERS" end
                             uiState.vaultPage = 1
                         elseif b.id == "v_mod_reset" then
                             uiState.vaultModFilter = "all"
@@ -6072,13 +6145,14 @@ end
 function FN.handleButton(id, maxPage)
     if id:sub(1, 4) == "sel_" then uiState.selectedIdx = tonumber(id:sub(5)) or 1 uiState.menuSearching = false return
     elseif id:sub(1, 4) == "cat_" then uiState.category = id:sub(5) uiState.page = 1 uiState.menuSearching = false return
-    elseif id == "rmod_cycle" then
+    elseif id == "rmod_cycle" or id == "rmod_prev" then
         local mods = FN.getRecipeMods()
         local cur = uiState.recipeModFilter or "fav"
-        local nextIdx = 1
+        local curIdx = 1
         for i, m in ipairs(mods) do
-            if m == cur then nextIdx = (i % #mods) + 1 break end
+            if m == cur then curIdx = i break end
         end
+        local nextIdx = (id == "rmod_prev") and (((curIdx - 2) % #mods) + 1) or ((curIdx % #mods) + 1)
         uiState.recipeModFilter = mods[nextIdx]
         uiState.recipeSubCat = nil
         uiState.page = 1
@@ -6197,17 +6271,18 @@ function FN.handleButton(id, maxPage)
         uiState.vaultSearching = false
         FN.refreshVaultIndex()
         return
-    elseif id == "v_mod_filter" then
+    elseif id == "v_mod_filter" or id == "v_mod_prev" then
         local mods = uiState.vaultMods or { "all" }
         local cur = 1
         for idx, m in ipairs(mods) do if m == uiState.vaultModFilter then cur = idx break end end
-        uiState.vaultModFilter = mods[(cur % #mods) + 1] or "all"
-        uiState.vaultSubCat = (uiState.vaultModFilter ~= "all") and "FOLDERS" or nil
+        local nxt = (id == "v_mod_prev") and (((cur - 2) % #mods) + 1) or ((cur % #mods) + 1)
+        uiState.vaultModFilter = mods[nxt] or "all"
+        if uiState.vaultSubCat ~= nil then uiState.vaultSubCat = "FOLDERS" end
         uiState.vaultPage = 1
         return
     elseif id:sub(1, 10) == "v_mod_set_" then
         uiState.vaultModFilter = id:sub(11)
-        uiState.vaultSubCat = (uiState.vaultModFilter ~= "all") and "FOLDERS" or nil
+        if uiState.vaultSubCat ~= nil then uiState.vaultSubCat = "FOLDERS" end
         uiState.vaultPage = 1
         return
     elseif id == "v_mod_reset" then
