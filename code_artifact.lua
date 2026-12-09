@@ -24,6 +24,10 @@ local CONFIG = {
     RECIPE_DIR          = "recipes", -- 模组独立配方文件夹（把模组 .lua 放进 /recipes/ 自动扫描合并）
     AUTO_SAVE_FILE      = "/factory_auto.cfg",
     FAVS_SAVE_FILE      = "/factory_favs.cfg",
+    VAULT_FAVS_SAVE_FILE = "/factory_vfavs.cfg",
+    AUTO_HIDE_UNSEEN_MODS = true, -- 自动隐藏从未在仓库中出现过的外部模组配方（始终放行原版、机械动力与★收藏）
+    SEEN_MODS_SAVE_FILE  = "/factory_seen_mods.cfg",
+    HIDDEN_SAVE_FILE     = "/factory_hidden.cfg",
     KITS_SAVE_FILE      = "/factory_kits.cfg",
     ALERTS_SAVE_FILE    = "/factory_alerts.cfg",
     HISTORY_SAVE_FILE   = "/factory_history.cfg",
@@ -49,8 +53,9 @@ local CONFIG = {
     -- 自动扫描与外设缺省值（具体工位名由 factory_config.lua 注入）
     STORAGE        = {},
     FLUID_TANKS    = {},
-    STRESSOMETERS  = {},
-    SPEEDOMETERS   = {},
+    STRESSOMETERS     = {},
+    SPEEDOMETERS      = {},
+    SPEED_CONTROLLERS = {},
     MONITOR_MAIN   = "",
     MONITOR_VAULT  = "",
     OUTPUT_CHEST   = "",
@@ -306,6 +311,14 @@ local function recLabel(recOrName)
         if not cn and isTbl and recOrName.output then
             cn = ITEM_CN[recOrName.output]
         end
+        if not cn and (not isTbl) and type(name) == "string" and type(RECIPES) == "table" then
+            for _, r in ipairs(RECIPES) do
+                if r.name == name and r.output and ITEM_CN[r.output] then
+                    cn = ITEM_CN[r.output]
+                    break
+                end
+            end
+        end
         return cn or name or "-"
     end
     return name or "-"
@@ -551,6 +564,7 @@ local STORAGES = {}
 local TANKS = {}
 local STRESSOMETERS = {}
 local SPEEDOMETERS = {}
+local SPEED_CONTROLLERS = {}
 local outputChest = { name = CONFIG.OUTPUT_CHEST, wrap = nil }
 local inputChest  = { name = CONFIG.INPUT_CHEST,  wrap = nil }
 local wirelessModem = nil
@@ -567,6 +581,7 @@ function FN.scanNetwork()
     TANKS = {}
     STRESSOMETERS = {}
     SPEEDOMETERS = {}
+    SPEED_CONTROLLERS = {}
     wirelessModem = nil
 
     for _, name in ipairs(peripheral.getNames()) do
@@ -707,6 +722,8 @@ function FN.scanNetwork()
             table.insert(list, { name = id, label = lbl or (tr("Stress #", "应力线 #") .. idx), wrap = p })
         elseif kind == "speed" and p.getSpeed then
             table.insert(list, { name = id, label = lbl or (tr("Speed #", "转速表 #") .. idx), wrap = p })
+        elseif kind == "ctrl" and type(p.setTargetSpeed) == "function" and type(p.getTargetSpeed) == "function" then
+            table.insert(list, { name = id, label = lbl or (tr("Ctrl #", "调速器 #") .. idx), wrap = p })
         end
     end
     if type(CONFIG.STRESSOMETERS) == "table" and #CONFIG.STRESSOMETERS > 0 then
@@ -733,6 +750,23 @@ function FN.scanNetwork()
             local low = name:lower()
             if pType:find("speedometer", 1, true) or low:find("speedometer", 1, true) then
                 addGauge(SPEEDOMETERS, name, "speed", #SPEEDOMETERS + 1)
+            end
+        end
+    end
+    if type(CONFIG.SPEED_CONTROLLERS) == "table" and #CONFIG.SPEED_CONTROLLERS > 0 then
+        for i, entry in ipairs(CONFIG.SPEED_CONTROLLERS) do addGauge(SPEED_CONTROLLERS, entry, "ctrl", i) end
+    else
+        for _, name in ipairs(peripheral.getNames()) do
+            local pType = tostring(peripheral.getType(name) or ""):lower()
+            local low = name:lower()
+            if pType:find("speedcontroller", 1, true) or pType:find("rotation_speed", 1, true)
+                or low:find("speedcontroller", 1, true) or low:find("rotation_speed", 1, true) then
+                addGauge(SPEED_CONTROLLERS, name, "ctrl", #SPEED_CONTROLLERS + 1)
+            else
+                local p = peripheral.wrap(name)
+                if p and type(p.setTargetSpeed) == "function" and type(p.getTargetSpeed) == "function" then
+                    addGauge(SPEED_CONTROLLERS, name, "ctrl", #SPEED_CONTROLLERS + 1)
+                end
             end
         end
     end
@@ -921,12 +955,21 @@ local uiState = {
     cartPage      = 1,
     autoPage      = 1,
     vaultSubTab   = "storage", -- "storage" | "fluids" | "capacity" | "kits"
+    secVaultSubTab = "storage", -- 副屏独立标签页状态，防止主屏跳转联动副屏
     vaultSearch   = "",
     vaultSearching = false,
     vaultSort     = "count",   -- "count" | "slots" | "name"
     vaultModFilter = "all",    -- "all" | "create" | "minecraft" | ...
     vaultSubCat    = nil,      -- 仓库二级菜单（nil=平铺，"FOLDERS"=选子分类，"__ALL__"/子分类ID=展开）
-    vaultMods     = { "all" },
+    vaultMods     = { "__vfav__", "__vrecent__", "all" },
+    vaultFavs     = {},
+    vaultRecent   = {},
+    seenMods      = { minecraft = true, create = true },
+    hiddenMods    = {},
+    hiddenRecipes     = {},
+    onlyCraftable     = false,
+    craftableCache    = {},
+    craftableCacheVer = 0,
     vaultTopHogs  = false,     -- true = 仅显示最占格子的前 10 种物品
     vaultPage     = 1,
     fluidPage     = 1,
@@ -948,6 +991,10 @@ local uiState = {
     vaultFrags    = 0,
     vaultStats    = {},        -- { { name, label, used, total, pct }, ... }
     capView       = "storage", -- "storage" | "kinetic" | "alerts" | "redstone"
+    secCapView    = "storage", -- 副屏独立容量子视图
+    idleZeroEnabled     = false,
+    speedWorkRpm        = {},
+    idleZeroPausedUntil = 0,
     rsStates      = {},
     kinetic       = { hasAny = false, maxPct = 0, over = false, totalStress = 0, totalCap = 0, mainRpm = nil, stressList = {}, speedList = {} },
     fluidList     = {},        -- { { id, name, amount, capacity, pct }, ... }
@@ -1053,6 +1100,237 @@ function FN.saveFavs()
 end
 
 function FN.loadFavs()
+
+function FN.saveVaultFavs()
+    if role ~= "host" or not CONFIG.VAULT_FAVS_SAVE_FILE then return end
+    pcall(function()
+        local f = fs.open(CONFIG.VAULT_FAVS_SAVE_FILE, "w")
+        if f then
+            f.write(textutils.serialize(uiState.vaultFavs or {}))
+            f.close()
+        end
+    end)
+end
+
+function FN.loadVaultFavs()
+
+function FN.saveSeenMods()
+    if role ~= "host" or not CONFIG.SEEN_MODS_SAVE_FILE then return end
+    pcall(function()
+        local f = fs.open(CONFIG.SEEN_MODS_SAVE_FILE, "w")
+        if f then
+            f.write(textutils.serialize(uiState.seenMods or {}))
+            f.close()
+        end
+    end)
+end
+
+function FN.loadSeenMods()
+    uiState.seenMods = { minecraft = true, create = true }
+    if role ~= "host" or not CONFIG.SEEN_MODS_SAVE_FILE or not fs.exists(CONFIG.SEEN_MODS_SAVE_FILE) then return end
+    pcall(function()
+        local f = fs.open(CONFIG.SEEN_MODS_SAVE_FILE, "r")
+        if f then
+            local raw = f.readAll()
+            f.close()
+            local data = textutils.unserialize(raw)
+            if type(data) == "table" then
+                for k, v in pairs(data) do
+                    if v then uiState.seenMods[tostring(k):lower()] = true end
+                end
+            end
+        end
+    end)
+end
+
+function FN.recordSeenMods(modCounts)
+    if type(modCounts) ~= "table" then return end
+    uiState.seenMods = uiState.seenMods or { minecraft = true, create = true }
+    local changed = false
+    for m, cnt in pairs(modCounts) do
+        local low = tostring(m or ""):lower()
+        if low ~= "" and (cnt or 0) > 0 and not uiState.seenMods[low] then
+            uiState.seenMods[low] = true
+            changed = true
+        end
+    end
+    if changed then FN.saveSeenMods() end
+end
+
+function FN.saveHidden()
+    if role ~= "host" or not CONFIG.HIDDEN_SAVE_FILE then return end
+    pcall(function()
+        local f = fs.open(CONFIG.HIDDEN_SAVE_FILE, "w")
+        if f then
+            f.write(textutils.serialize({
+                mods    = uiState.hiddenMods or {},
+                recipes = uiState.hiddenRecipes or {},
+            }))
+            f.close()
+        end
+    end)
+end
+
+function FN.loadHidden()
+    uiState.hiddenMods = {}
+    uiState.hiddenRecipes = {}
+    if role ~= "host" or not CONFIG.HIDDEN_SAVE_FILE or not fs.exists(CONFIG.HIDDEN_SAVE_FILE) then return end
+    pcall(function()
+        local f = fs.open(CONFIG.HIDDEN_SAVE_FILE, "r")
+        if f then
+            local raw = f.readAll()
+            f.close()
+            local data = textutils.unserialize(raw)
+            if type(data) == "table" then
+                if type(data.mods) == "table" then uiState.hiddenMods = data.mods end
+                if type(data.recipes) == "table" then uiState.hiddenRecipes = data.recipes end
+            end
+        end
+    end)
+end
+
+function FN.countHiddenEntries()
+    local n = 0
+    for _, v in pairs(uiState.hiddenMods or {}) do if v then n = n + 1 end end
+    for _, v in pairs(uiState.hiddenRecipes or {}) do if v then n = n + 1 end end
+    return n
+end
+
+function FN.isRecipeCraftableNow(rec)
+    if not rec or not rec.name then return false end
+    local cache = uiState.craftableCache
+    if cache and cache[rec.name] ~= nil then
+        return cache[rec.name]
+    end
+    local items = uiState.itemCounts or {}
+    local fluids = {}
+    for _, f in ipairs(uiState.fluidList or {}) do
+        fluids[f.id] = (fluids[f.id] or 0) + (f.amount or 0)
+    end
+
+    local function checkRec(r, depth, stack)
+        if not r or depth > 4 then return false end
+        if r.output and stack[r.output] then return false end
+        if r.output then stack[r.output] = true end
+        local reqI, reqF = FN.getRecipeRequirements(r)
+        for fid, needMb in pairs(reqF or {}) do
+            if (fluids[fid] or 0) < needMb then
+                if r.output then stack[r.output] = nil end
+                return false
+            end
+        end
+        for iid, needCnt in pairs(reqI or {}) do
+            local have = items[iid] or 0
+            if have < needCnt then
+                local subIdx, subRec = FN.findRecipeIdxByOutput(iid)
+                if not (subRec and checkRec(subRec, depth + 1, stack)) then
+                    if r.output then stack[r.output] = nil end
+                    return false
+                end
+            end
+        end
+        if r.output then stack[r.output] = nil end
+        return true
+    end
+
+    local ok = checkRec(rec, 0, {})
+    if cache then cache[rec.name] = ok end
+    return ok
+end
+
+function FN.isRecipeVisible(rec)
+    if not rec then return false end
+    if uiState.hiddenRecipes and uiState.hiddenRecipes[rec.name] then return false end
+    local m = FN.getRecipeMod(rec)
+    if uiState.hiddenMods and uiState.hiddenMods[m] then return false end
+    if CONFIG.AUTO_HIDE_UNSEEN_MODS then
+        if m ~= "minecraft" and m ~= "create" then
+            local isFav = (uiState.favRecipes and uiState.favRecipes[rec.name] == true)
+            if (not isFav) and (not (uiState.seenMods and uiState.seenMods[m])) then
+                return false
+            end
+        end
+    end
+    if uiState.onlyCraftable and (not FN.isRecipeCraftableNow(rec)) then
+        return false
+    end
+    return true
+end
+
+function FN.hideRecipe(recName)
+    if not recName or recName == "" then return end
+    uiState.hiddenRecipes = uiState.hiddenRecipes or {}
+    uiState.hiddenRecipes[recName] = true
+    FN.saveHidden()
+    FN.setToast(tr("Hidden recipe: ", "已屏蔽配方: ") .. recLabel(recName), 2.6, "info")
+end
+
+function FN.hideMod(modId)
+    local low = tostring(modId or ""):lower()
+    if low == "" or low == "all" or low == "fav" or low == "minecraft" then
+        FN.setToast(tr("Cannot hide core tab", "核心分类不可屏蔽"), 2.2, "warn")
+        return
+    end
+    uiState.hiddenMods = uiState.hiddenMods or {}
+    uiState.hiddenMods[low] = true
+    FN.saveHidden()
+    uiState.recipeModFilter = "all"
+    uiState.recipeSubCat = nil
+    uiState.page = 1
+    FN.setToast(tr("Hidden mod: ", "已屏蔽模组: ") .. FN.getRecipeModLabel(low), 2.8, "info")
+end
+
+function FN.clearHidden()
+    uiState.hiddenMods = {}
+    uiState.hiddenRecipes = {}
+    FN.saveHidden()
+    FN.setToast(tr("Restored all hidden items", "已恢复全部被屏蔽的配方与模组"), 2.6, "ok")
+end
+
+FN.loadSeenMods()
+FN.loadHidden()
+    if role ~= "host" or not CONFIG.VAULT_FAVS_SAVE_FILE or not fs.exists(CONFIG.VAULT_FAVS_SAVE_FILE) then return end
+    pcall(function()
+        local f = fs.open(CONFIG.VAULT_FAVS_SAVE_FILE, "r")
+        if f then
+            local raw = f.readAll()
+            f.close()
+            local data = textutils.unserialize(raw)
+            if type(data) == "table" then
+                uiState.vaultFavs = data
+            end
+        end
+    end)
+end
+
+function FN.toggleVaultFav(itemId)
+    if not itemId or itemId == "" then return false end
+    uiState.vaultFavs = uiState.vaultFavs or {}
+    if uiState.vaultFavs[itemId] then
+        uiState.vaultFavs[itemId] = nil
+        FN.saveVaultFavs()
+        FN.setToast(tr("Unpinned from *Pin", "已移出仓库 ★常用"), 2.2, "info")
+        return false
+    else
+        uiState.vaultFavs[itemId] = true
+        FN.saveVaultFavs()
+        FN.setToast(tr("Pinned to *Pin", "已加入仓库 ★常用"), 2.2, "ok")
+        return true
+    end
+end
+
+function FN.recordVaultRecent(itemId)
+    if not itemId or itemId == "" then return end
+    local rec = uiState.vaultRecent or {}
+    for i = #rec, 1, -1 do
+        if rec[i] == itemId then table.remove(rec, i) end
+    end
+    table.insert(rec, 1, itemId)
+    while #rec > 15 do table.remove(rec) end
+    uiState.vaultRecent = rec
+end
+
+FN.loadVaultFavs()
     if role ~= "host" or not CONFIG.FAVS_SAVE_FILE or not fs.exists(CONFIG.FAVS_SAVE_FILE) then return end
     pcall(function()
         local f = fs.open(CONFIG.FAVS_SAVE_FILE, "r")
@@ -1487,16 +1765,17 @@ function FN.refreshVaultIndex()
             subcat = FN.getRecipeSubCat({ output = id })
         })
     end
+    FN.recordSeenMods(modCounts)
     local mods = {}
     for m, c in pairs(modCounts) do table.insert(mods, { m = m, c = c }) end
     table.sort(mods, function(a, b)
         if a.c == b.c then return a.m < b.m end
         return a.c > b.c
     end)
-    local modList = { "all" }
+    local modList = { "__vfav__", "__vrecent__", "all" }
     for _, entry in ipairs(mods) do table.insert(modList, entry.m) end
     uiState.vaultMods = modList
-    if uiState.vaultModFilter ~= "all" and not modCounts[uiState.vaultModFilter] then
+    if uiState.vaultModFilter ~= "all" and uiState.vaultModFilter ~= "__vfav__" and uiState.vaultModFilter ~= "__vrecent__" and not modCounts[uiState.vaultModFilter] then
         uiState.vaultModFilter = "all"
     end
 
@@ -1518,6 +1797,8 @@ function FN.refreshVaultIndex()
     end
     uiState.vaultItems   = arr
     uiState.itemCounts   = map
+    uiState.craftableCacheVer = (uiState.craftableCacheVer or 0) + 1
+    uiState.craftableCache = {}
     uiState.vaultUsed    = used
     uiState.vaultTotal   = total
     uiState.vaultFrags   = frags
@@ -1659,29 +1940,205 @@ function FN.refreshKineticTelemetry()
         end
     end
     local mainRpm = nil
+    local mainRaw = nil
     for _, g in ipairs(SPEEDOMETERS) do
         local ok, rpm = pcall(g.wrap.getSpeed)
         if ok and type(rpm) == "number" then
             local absRpm = math.floor(math.abs(rpm) * 10 + 0.5) / 10
-            if mainRpm == nil then mainRpm = absRpm end
+            local rawRpm = math.floor(rpm * 10 + 0.5) / 10
+            if mainRpm == nil then
+                mainRpm = absRpm
+                mainRaw = rawRpm
+            end
             table.insert(spList, {
                 name  = g.name,
                 label = g.label,
                 rpm   = absRpm,
-                raw   = rpm
+                raw   = rawRpm
+            })
+        end
+    end
+    local ctrlList = {}
+    for i, g in ipairs(SPEED_CONTROLLERS) do
+        local ok, tgt = pcall(g.wrap.getTargetSpeed)
+        if ok and type(tgt) == "number" then
+            local tRpm = math.floor(tgt + (tgt >= 0 and 0.5 or -0.5))
+            if mainRaw == nil then
+                mainRaw = tRpm
+                mainRpm = math.abs(tRpm)
+            end
+            table.insert(ctrlList, {
+                idx    = i,
+                name   = g.name,
+                label  = g.label,
+                target = tRpm
             })
         end
     end
     uiState.kinetic = {
-        hasAny      = (#sList > 0 or #spList > 0),
+        hasAny      = (#sList > 0 or #spList > 0 or #ctrlList > 0),
         maxPct      = maxPct,
         over        = anyOver,
         totalStress = totS,
         totalCap    = totC,
         mainRpm     = mainRpm,
+        mainRaw     = mainRaw,
         stressList  = sList,
-        speedList   = spList
+        speedList   = spList,
+        ctrlList    = ctrlList,
+        idleZero    = (uiState.idleZeroEnabled == true)
     }
+end
+
+function FN.adjustSpeedController(idx, mode, delta)
+    local g = SPEED_CONTROLLERS[idx]
+    if not g or not g.wrap or type(g.wrap.setTargetSpeed) ~= "function" then
+        FN.setToast(tr("Speed controller offline", "转速控制器离线"), 2)
+        return false
+    end
+    local okCur, cur = pcall(g.wrap.getTargetSpeed)
+    cur = (okCur and type(cur) == "number") and math.floor(cur + (cur >= 0 and 0.5 or -0.5)) or 0
+    local nxt = cur
+    if mode == "step" then
+        nxt = cur + (tonumber(delta) or 0)
+    elseif mode == "invert" then
+        if cur == 0 then
+            FN.setToast(g.label .. tr(": 0 RPM (cannot invert)", ": 当前为 0 RPM"), 2)
+            return false
+        end
+        nxt = -cur
+    elseif mode == "stop" then
+        nxt = 0
+    elseif mode == "set" then
+        nxt = tonumber(delta) or 0
+    end
+    nxt = math.max(-256, math.min(256, math.floor(nxt + (nxt >= 0 and 0.5 or -0.5))))
+    local okSet = pcall(g.wrap.setTargetSpeed, nxt)
+    if not okSet then
+        FN.setToast(tr("Failed to set speed", "调速写入失败"), 2)
+        return false
+    end
+    if nxt ~= 0 then
+        uiState.speedWorkRpm[g.name] = nxt
+        uiState.idleZeroPausedUntil = os.clock() + 15
+        if FN.saveIdleZeroState then FN.saveIdleZeroState() end
+    end
+    FN.refreshKineticTelemetry()
+    local dirTxt = (nxt < 0) and tr(" (REV)", " (反转)") or ((nxt > 0) and tr(" (FWD)", " (正转)") or tr(" (STOP)", " (停机)"))
+    local signTxt = (nxt > 0) and ("+" .. tostring(nxt)) or tostring(nxt)
+    FN.setToast(string.format("%s -> %s RPM%s", g.label, signTxt, dirTxt), 2)
+    return true
+end
+
+function FN.handleSpeedCtrlButton(id)
+    if type(id) ~= "string" or id:sub(1, 3) ~= "sc_" then return false end
+    local act, idxStr = id:match("^sc_([a-z0-9]+)_(%d+)$")
+    local idx = tonumber(idxStr)
+    if not act or not idx then return false end
+    if act == "m64" then FN.adjustSpeedController(idx, "step", -64)
+    elseif act == "m16" then FN.adjustSpeedController(idx, "step", -16)
+    elseif act == "p16" then FN.adjustSpeedController(idx, "step", 16)
+    elseif act == "p64" then FN.adjustSpeedController(idx, "step", 64)
+    elseif act == "inv" then FN.adjustSpeedController(idx, "invert")
+    elseif act == "stp" then FN.adjustSpeedController(idx, "stop")
+    else return false end
+    return true
+end
+
+local IDLE_ZERO_FILE = "/factory_idle_zero.cfg"
+
+function FN.saveIdleZeroState()
+    if role ~= "host" then return end
+    local f = fs.open(IDLE_ZERO_FILE, "w")
+    if f then
+        f.write(textutils.serialize({
+            enabled = uiState.idleZeroEnabled == true,
+            workRpm = uiState.speedWorkRpm or {}
+        }))
+        f.close()
+    end
+end
+
+function FN.loadIdleZeroState()
+    if role ~= "host" or not fs.exists(IDLE_ZERO_FILE) then return end
+    local f = fs.open(IDLE_ZERO_FILE, "r")
+    if not f then return end
+    local raw = f.readAll()
+    f.close()
+    local ok, data = pcall(textutils.unserialize, raw)
+    if ok and type(data) == "table" then
+        uiState.idleZeroEnabled = (data.enabled == true)
+        if type(data.workRpm) == "table" then
+            uiState.speedWorkRpm = data.workRpm
+        end
+    end
+end
+
+function FN.wakeSpeedControllers()
+    if role ~= "host" or not uiState.idleZeroEnabled or #SPEED_CONTROLLERS == 0 then return end
+    local changed = false
+    for _, g in ipairs(SPEED_CONTROLLERS) do
+        if g.wrap and type(g.wrap.setTargetSpeed) == "function" then
+            local okCur, cur = pcall(g.wrap.getTargetSpeed)
+            cur = (okCur and type(cur) == "number") and math.floor(cur + (cur >= 0 and 0.5 or -0.5)) or 0
+            if cur == 0 then
+                local want = tonumber(uiState.speedWorkRpm[g.name]) or 256
+                if want == 0 then want = 256 end
+                pcall(g.wrap.setTargetSpeed, want)
+                changed = true
+            else
+                uiState.speedWorkRpm[g.name] = cur
+            end
+        end
+    end
+    if changed then FN.refreshKineticTelemetry() end
+end
+
+function FN.sleepSpeedControllers(force)
+    if role ~= "host" or not uiState.idleZeroEnabled or #SPEED_CONTROLLERS == 0 then return end
+    if uiState.mode == "run" then return end
+    if (not force) and os.clock() < (uiState.idleZeroPausedUntil or 0) then return end
+    local changed = false
+    for _, g in ipairs(SPEED_CONTROLLERS) do
+        if g.wrap and type(g.wrap.setTargetSpeed) == "function" then
+            local okCur, cur = pcall(g.wrap.getTargetSpeed)
+            cur = (okCur and type(cur) == "number") and math.floor(cur + (cur >= 0 and 0.5 or -0.5)) or 0
+            if cur ~= 0 then
+                uiState.speedWorkRpm[g.name] = cur
+                pcall(g.wrap.setTargetSpeed, 0)
+                changed = true
+            end
+        end
+    end
+    if changed then
+        FN.saveIdleZeroState()
+        FN.refreshKineticTelemetry()
+    end
+end
+
+function FN.toggleIdleZero()
+    uiState.idleZeroEnabled = not uiState.idleZeroEnabled
+    uiState.idleZeroPausedUntil = 0
+    if uiState.idleZeroEnabled then
+        FN.sleepSpeedControllers(true)
+        FN.saveIdleZeroState()
+        FN.setToast(tr("Idle 0 RPM: ON", "待机 0 速停转: 已开启"), 2.5)
+    else
+        for _, g in ipairs(SPEED_CONTROLLERS) do
+            if g.wrap and type(g.wrap.setTargetSpeed) == "function" then
+                local okCur, cur = pcall(g.wrap.getTargetSpeed)
+                cur = (okCur and type(cur) == "number") and math.floor(cur + (cur >= 0 and 0.5 or -0.5)) or 0
+                if cur == 0 then
+                    local want = tonumber(uiState.speedWorkRpm[g.name]) or 256
+                    if want == 0 then want = 256 end
+                    pcall(g.wrap.setTargetSpeed, want)
+                end
+            end
+        end
+        FN.saveIdleZeroState()
+        FN.refreshKineticTelemetry()
+        FN.setToast(tr("Idle 0 RPM: OFF", "待机 0 速停转: 已关闭"), 2.5)
+    end
 end
 
 function FN.getStockAlertLists()
@@ -1818,6 +2275,7 @@ function FN.deliverToOutputChest(itemId, wantQty)
     end
     FN.refreshVaultIndex()
     if movedTotal > 0 then
+        FN.recordVaultRecent(itemId)
         FN.setVaultFeedback("pickup", "ok", string.format("%s x%d", tr("TOOK", "已取出"), movedTotal), 2.6)
         FN.setToast(string.format("%s %s x%d", tr("Delivered", "已取货"), FN.itemDisplayName(itemId), movedTotal), 3, "ok")
     else
@@ -2054,6 +2512,8 @@ function FN.broadcastState(includeRecipes, force)
         stopRequested = uiState.stopRequested,
         logs          = uiState.logs,
         favs          = uiState.favRecipes,
+        vaultFavs     = uiState.vaultFavs,
+        vaultRecent   = uiState.vaultRecent,
         kinetic       = uiState.kinetic,
         lowStock      = select(2, FN.getStockAlertLists()),
         rsLines       = uiState.rsStates,
@@ -2078,8 +2538,9 @@ function FN.broadcastState(includeRecipes, force)
         FN.refreshFluidTelemetry()
         local rList = {}
         for i, rec in ipairs(RECIPES) do
-            local diag = diagnoseRecipeCached and diagnoseRecipeCached(rec, rec.outCount or 1, true) or nil
-            rList[i] = {
+            if FN.isRecipeVisible(rec) then
+                local diag = diagnoseRecipeCached and diagnoseRecipeCached(rec, rec.outCount or 1, true) or nil
+                table.insert(rList, {
                 name        = rec.name,
                 cnName      = CN_NAMES[rec.name] or (rec.output and ITEM_CN[rec.output]) or rec.name,
                 kind        = rec.kind,
@@ -2090,7 +2551,8 @@ function FN.broadcastState(includeRecipes, force)
                 missing     = getMissingStation(rec),
                 maxCraft    = diag and diag.maxItems or 0,
                 missSummary = diag and diag.missText or ""
-            }
+                })
+            end
         end
         pkt.recipes = rList
         pkt.vaultItems = uiState.vaultItems
@@ -2203,10 +2665,12 @@ function FN.getRecipeMods()
     local seen = {}
     local mods = {}
     for _, rec in ipairs(RECIPES) do
-        local m = FN.getRecipeMod(rec)
-        if not seen[m] then
-            seen[m] = true
-            table.insert(mods, m)
+        if FN.isRecipeVisible(rec) then
+            local m = FN.getRecipeMod(rec)
+            if not seen[m] then
+                seen[m] = true
+                table.insert(mods, m)
+            end
         end
     end
     table.sort(mods, function(a, b)
@@ -2325,7 +2789,7 @@ function FN.getRecipeSubFolders()
     local counts = {}
     local total = 0
     for _, rec in ipairs(RECIPES) do
-        local catOk = (uiState.category == "all") or (kinds and kinds[rec.kind])
+        local catOk = FN.isRecipeVisible(rec) and ((uiState.category == "all") or (kinds and kinds[rec.kind]))
         local modOk = (modF == "all") or (FN.getRecipeMod(rec) == modF)
         if catOk and modOk then
             local sc = FN.getRecipeSubCat(rec)
@@ -2360,7 +2824,7 @@ function FN.getFilteredRecipes()
     local modF = uiState.recipeModFilter or "fav"
     local favOut, normOut = {}, {}
     for i, rec in ipairs(RECIPES) do
-        local catOk = (uiState.category == "all") or (kinds and kinds[rec.kind])
+        local catOk = FN.isRecipeVisible(rec) and ((uiState.category == "all") or (kinds and kinds[rec.kind]))
         local isFav = (uiState.favRecipes[rec.name] == true)
         local modOk = true
         if q == "" then
@@ -2864,10 +3328,26 @@ function FN.renderMenu(win, w, h, btns)
         -- 左侧：配方目录卡片（带模糊搜索栏 + ★ 收藏置顶）
         FN.fillRect(win, leftX, topY, leftW, panelH, colors.gray)
         drawCardHeader(win, leftX, topY, leftW, tr(" RECIPES", " 配方目录"), string.format("%d", #filtered), colors.brown)
+        local hidCnt = FN.countHiddenEntries()
+        if not isRemote and hidCnt > 0 and leftW >= 26 then
+            local uhLbl = tr("Unhide(" .. hidCnt .. ")", "恢复(" .. hidCnt .. ")")
+            local uhW = utf8Width(uhLbl) + 1
+            local cntW = #string.format("%d", #filtered) + 2
+            drawButton(win, btns, "unhide_all", leftX + leftW - cntW - uhW - 1, topY, uhW, uhLbl, colors.lightGray, colors.orange)
+        end
 
         local sbY = topY + 1
         local hasQ = (uiState.menuSearch ~= "")
-        local sbW = hasQ and (leftW - 5) or (leftW - 2)
+        local craftBtnW = 0
+        if not isRemote and leftW >= 24 then
+            local cLbl = uiState.onlyCraftable and tr("Ready*", "仅可造*") or tr("Ready", "仅可造")
+            craftBtnW = utf8Width(cLbl) + 2
+            drawButton(win, btns, "toggle_craftable", leftX + leftW - craftBtnW - 1, sbY, craftBtnW, cLbl,
+                uiState.onlyCraftable and colors.lime or colors.lightGray,
+                uiState.onlyCraftable and colors.black or colors.white)
+            craftBtnW = craftBtnW + 1
+        end
+        local sbW = math.max(8, (hasQ and (leftW - 5) or (leftW - 2)) - craftBtnW)
         local sbBg = uiState.menuSearching and colors.blue or colors.black
         local sbTxt = hasQ
             and (uiState.menuSearch .. (uiState.menuSearching and "_" or ""))
@@ -2900,9 +3380,27 @@ function FN.renderMenu(win, w, h, btns)
             -- 二级菜单返回面包屑栏
             local backLbl = tr(" < Folders ", " < 返回分类 ")
             local backW = utf8Width(backLbl)
-            drawButton(win, btns, "rsub_back", leftX + 1, listStartY, backW, backLbl, colors.blue, colors.white)
-            local crumb = FN.getRecipeModLabel(curModF) .. " > " .. FN.getSubCatLabel(uiState.recipeSubCat)
-            drawText(win, leftX + 2 + backW, listStartY, crumb, colors.cyan, colors.gray, leftW - backW - 3)
+            FN.fillRect(win, leftX, listStartY, leftW, 1, colors.gray)
+            drawButton(win, btns, "rsub_back", leftX + 1, listStartY, backW, backLbl, colors.lightGray, colors.white)
+            local canHideMod = (not isRemote) and (curModF ~= "all") and (curModF ~= "minecraft")
+            local hmW = 0
+            if canHideMod and leftW >= 22 then
+                local hmLbl = tr("HideMod", "屏蔽模组")
+                hmW = utf8Width(hmLbl) + 1
+                drawButton(win, btns, "hide_mod", leftX + leftW - hmW - 1, listStartY, hmW, hmLbl, colors.red, colors.white)
+            end
+            local modLbl = FN.getRecipeModLabel(curModF)
+            local subLbl = FN.getSubCatLabel(uiState.recipeSubCat)
+            drawText(win, leftX + 2 + backW, listStartY, modLbl .. " > " .. subLbl, colors.cyan, colors.gray, leftW - backW - hmW - 4)
+            listStartY = listStartY + 1
+            listRows = math.max(2, listRows - 1)
+        elseif showFolders and (not isRemote) and (curModF ~= "all") and (curModF ~= "minecraft") and leftW >= 22 then
+            FN.fillRect(win, leftX, listStartY, leftW, 1, colors.gray)
+            local modLbl = FN.getRecipeModLabel(curModF)
+            local hmLbl = tr("HideMod", "屏蔽此模组")
+            local hmW = utf8Width(hmLbl) + 1
+            drawText(win, leftX + 2, listStartY, modLbl, colors.cyan, colors.gray, leftW - hmW - 4)
+            drawButton(win, btns, "hide_mod", leftX + leftW - hmW - 1, listStartY, hmW, hmLbl, colors.red, colors.white)
             listStartY = listStartY + 1
             listRows = math.max(2, listRows - 1)
         end
@@ -3014,7 +3512,13 @@ function FN.renderMenu(win, w, h, btns)
             if not isRemote and rightW >= 24 then
                 local bomLbl = tr("BOM", "总账")
                 local bomW = math.max(4, utf8Width(bomLbl) + 1)
-                drawButton(win, btns, "open_bom", rightX + rightW - favW - bomW - 1, topY, bomW, bomLbl, colors.blue, colors.cyan)
+                local bomX = rightX + rightW - favW - bomW - 1
+                drawButton(win, btns, "open_bom", bomX, topY, bomW, bomLbl, colors.blue, colors.cyan)
+                if rightW >= 24 then
+                    local hdLbl = tr("Hide", "屏蔽")
+                    local hdW = math.max(4, utf8Width(hdLbl) + 1)
+                    drawButton(win, btns, "hide_rec", bomX - hdW - 1, topY, hdW, hdLbl, colors.lightGray, colors.pink)
+                end
             end
 
             local meta = KIND_META[selRec.kind] or { tag = "???", label = selRec.kind, cn = selRec.kind, bg = colors.lightGray, fg = colors.white }
@@ -3248,13 +3752,59 @@ function FN.renderMenu(win, w, h, btns)
     if uiState.toast ~= "" and os.clock() < uiState.toastUntil then
         drawText(win, 2, h, "\7 " .. uiState.toast, colors.lime, colors.gray, w - 3)
     else
-        local wlTag = wirelessModem and " WL" or ""
-        local autoTag = uiState.autoEnabled and string.format(" %s:%d", tr("Auto", "被动"), #uiState.autoRules) or ""
-        local sysInfo = string.format(" %s:%d %s:%d%s%s", tr("Vlt", "仓"), FN.getStorageCount(), tr("Tnk", "罐"), FN.getTankCount(), autoTag, wlTag)
-        drawText(win, 1, h, sysInfo, colors.brown, colors.gray, w - 18)
+        local logLbl = tr("Log", "日志")
+        local logW = math.max(4, utf8Width(logLbl) + 2)
+        drawButton(win, btns, "open_history", w - logW + 1, h, logW, logLbl, colors.lightGray, colors.yellow)
+
+        local hintAuto = tr("P:Auto", "P:被动")
+        local hintCart = tr("C:Cart", "C:车")
+        local hintTotalW = utf8Width(hintAuto) + 1 + utf8Width(hintCart) + 1
+        local rightLimit = w - logW
+        if w - logW - hintTotalW > 16 then
+            local hx1 = w - logW - hintTotalW
+            local aw = utf8Width(hintAuto)
+            local hx2 = hx1 + aw + 1
+            local cw = utf8Width(hintCart)
+            drawText(win, hx1, h, hintAuto, colors.lightGray, colors.gray)
+            drawText(win, hx2, h, hintCart, colors.lightGray, colors.gray)
+            -- 隐藏快捷跳转热区：点 P:被动 / C:车 直接进入对应页面
+            table.insert(btns, { id = "open_auto", x1 = hx1, y1 = h, x2 = hx1 + aw - 1, y2 = h })
+            table.insert(btns, { id = "open_cart", x1 = hx2, y1 = h, x2 = hx2 + cw - 1, y2 = h })
+            rightLimit = hx1 - 1
+        end
+
+        local curX = 2
+        local vltTxt = string.format("%s:%d", tr("Vlt", "仓"), FN.getStorageCount())
+        local vltW = utf8Width(vltTxt)
+        if curX + vltW <= rightLimit then
+            drawText(win, curX, h, vltTxt, colors.brown, colors.gray)
+            table.insert(btns, { id = "open_vault", x1 = curX, y1 = h, x2 = curX + vltW - 1, y2 = h })
+            curX = curX + vltW + 1
+        end
+        local tnkTxt = string.format("%s:%d", tr("Tnk", "罐"), FN.getTankCount())
+        local tnkW = utf8Width(tnkTxt)
+        if curX + tnkW <= rightLimit then
+            drawText(win, curX, h, tnkTxt, colors.brown, colors.gray)
+            table.insert(btns, { id = "open_vault_fld", x1 = curX, y1 = h, x2 = curX + tnkW - 1, y2 = h })
+            curX = curX + tnkW + 1
+        end
+        if uiState.autoEnabled then
+            local autoTxt = string.format("%s:%d", tr("Auto", "被动"), #uiState.autoRules)
+            local autoW = utf8Width(autoTxt)
+            if curX + autoW <= rightLimit then
+                drawText(win, curX, h, autoTxt, colors.brown, colors.gray)
+                table.insert(btns, { id = "open_auto", x1 = curX, y1 = h, x2 = curX + autoW - 1, y2 = h })
+                curX = curX + autoW + 1
+            end
+        end
+        if wirelessModem then
+            if curX + 2 <= rightLimit then
+                drawText(win, curX, h, "WL", colors.brown, colors.gray)
+                curX = curX + 3
+            end
+        end
         local kin = uiState.kinetic
         if kin and kin.hasAny then
-            local kx = utf8Width(sysInfo) + 2
             local kParts = {}
             local kCol = colors.lime
             if #(kin.stressList or {}) > 0 then
@@ -3267,31 +3817,29 @@ function FN.renderMenu(win, w, h, btns)
                     elseif (kin.maxPct or 0) >= 70 then kCol = colors.orange end
                 end
             end
-            if kin.mainRpm ~= nil then
-                local rStr = (kin.mainRpm == math.floor(kin.mainRpm)) and tostring(math.floor(kin.mainRpm)) or string.format("%.1f", kin.mainRpm)
+            local showRpm = (kin.mainRaw ~= nil) and kin.mainRaw or kin.mainRpm
+            if showRpm ~= nil then
+                local rStr = (showRpm == math.floor(showRpm)) and tostring(math.floor(showRpm)) or string.format("%.1f", showRpm)
                 table.insert(kParts, rStr .. "RPM")
+                if showRpm < 0 and kCol == colors.lime then kCol = colors.orange end
             end
             local kTxt = table.concat(kParts, " ")
-            if kx + utf8Width(kTxt) < w - 14 then
-                drawText(win, kx, h, kTxt, kCol, colors.gray)
-                kx = kx + utf8Width(kTxt) + 1
+            local kW = utf8Width(kTxt)
+            if kW > 0 and curX + kW <= rightLimit then
+                drawText(win, curX, h, kTxt, kCol, colors.gray)
+                -- 隐藏快捷跳转热区：点 SU / RPM 一键直达「动力调速」页
+                table.insert(btns, { id = "open_vault_kin", x1 = curX, y1 = h, x2 = curX + kW - 1, y2 = h })
+                curX = curX + kW + 1
             end
         end
         local _, lowAlerts = FN.getStockAlertLists()
         if #lowAlerts > 0 then
-            local ax = utf8Width(sysInfo) + 2
-            if kin and kin.hasAny then ax = ax + 14 end
             local aTxt = string.format("!%s:%d", tr("Low", "缺矿"), #lowAlerts)
-            if ax + utf8Width(aTxt) < w - 12 then
-                drawText(win, ax, h, aTxt, colors.orange, colors.gray)
+            local aW = utf8Width(aTxt)
+            if curX + aW <= rightLimit then
+                drawText(win, curX, h, aTxt, colors.orange, colors.gray)
+                table.insert(btns, { id = "open_vault_alrt", x1 = curX, y1 = h, x2 = curX + aW - 1, y2 = h })
             end
-        end
-        local logLbl = tr("Log", "日志")
-        local logW = math.max(4, utf8Width(logLbl) + 2)
-        drawButton(win, btns, "open_history", w - logW + 1, h, logW, logLbl, colors.lightGray, colors.yellow)
-        local hint = tr("P:Auto C:Cart ", "P:被动 C:车 ")
-        if w - logW - utf8Width(hint) > 16 then
-            drawText(win, w - logW - utf8Width(hint), h, hint, colors.lightGray, colors.gray)
         end
     end
 end
@@ -3660,9 +4208,18 @@ end
 
 function FN.getVaultSubFolders()
     local mFilter = uiState.vaultModFilter or "all"
+    local recentSet = nil
+    if mFilter == "__vrecent__" then
+        recentSet = {}
+        for _, rid in ipairs(uiState.vaultRecent or {}) do recentSet[rid] = true end
+    end
     local counts, total = {}, 0
     for _, it in ipairs(uiState.vaultItems) do
-        if (mFilter == "all") or (it.mod == mFilter) then
+        local matchMod = (mFilter == "all")
+            or (mFilter == "__vfav__" and uiState.vaultFavs and uiState.vaultFavs[it.id] == true)
+            or (mFilter == "__vrecent__" and recentSet and recentSet[it.id] == true)
+            or (it.mod == mFilter)
+        if matchMod then
             local sc = it.subcat or FN.getRecipeSubCat({ output = it.id })
             counts[sc] = (counts[sc] or 0) + 1
             total = total + 1
@@ -3682,15 +4239,35 @@ function FN.getFilteredVaultItems()
     local mFilter = uiState.vaultModFilter or "all"
     local scFilter = uiState.vaultSubCat
     local out = {}
-    for _, it in ipairs(uiState.vaultItems) do
-        local okMod = (mFilter == "all") or (it.mod == mFilter)
-        local okSub = true
-        if q == "" and (not uiState.vaultTopHogs) and scFilter and scFilter ~= "FOLDERS" and scFilter ~= "__ALL__" then
-            okSub = ((it.subcat or FN.getRecipeSubCat({ output = it.id })) == scFilter)
+    if mFilter == "__vrecent__" then
+        local byId = {}
+        for _, it in ipairs(uiState.vaultItems) do byId[it.id] = it end
+        for _, rid in ipairs(uiState.vaultRecent or {}) do
+            local it = byId[rid]
+            if it then
+                local okSub = true
+                if q == "" and (not uiState.vaultTopHogs) and scFilter and scFilter ~= "FOLDERS" and scFilter ~= "__ALL__" then
+                    okSub = ((it.subcat or FN.getRecipeSubCat({ output = it.id })) == scFilter)
+                end
+                local okQ = (q == "") or it.name:lower():find(q, 1, true) or it.id:lower():find(q, 1, true)
+                if okSub and okQ then
+                    table.insert(out, it)
+                end
+            end
         end
-        local okQ = (q == "") or it.name:lower():find(q, 1, true) or it.id:lower():find(q, 1, true)
-        if okMod and okSub and okQ then
-            table.insert(out, it)
+    else
+        for _, it in ipairs(uiState.vaultItems) do
+            local okMod = (mFilter == "all")
+                or (mFilter == "__vfav__" and uiState.vaultFavs and uiState.vaultFavs[it.id] == true)
+                or (it.mod == mFilter)
+            local okSub = true
+            if q == "" and (not uiState.vaultTopHogs) and scFilter and scFilter ~= "FOLDERS" and scFilter ~= "__ALL__" then
+                okSub = ((it.subcat or FN.getRecipeSubCat({ output = it.id })) == scFilter)
+            end
+            local okQ = (q == "") or it.name:lower():find(q, 1, true) or it.id:lower():find(q, 1, true)
+            if okMod and okSub and okQ then
+                table.insert(out, it)
+            end
         end
     end
     if uiState.vaultTopHogs then
@@ -3714,7 +4291,7 @@ renderVault = function(win, w, h, btns, isSideScreen)
     win.setTextColor(colors.white)
     win.clear()
 
-    local tab = uiState.vaultSubTab
+    local tab = isSideScreen and (uiState.secVaultSubTab or "storage") or uiState.vaultSubTab
     local isStr = (tab == "storage")
     local isFld = (tab == "fluids")
     local isCap = (tab == "capacity")
@@ -3775,15 +4352,32 @@ renderVault = function(win, w, h, btns, isSideScreen)
             vCatOn and colors.lime or colors.gray,
             vCatOn and colors.black or colors.white)
 
-        local vMods = uiState.vaultMods or { "all" }
+        local vMods = uiState.vaultMods or { "__vfav__", "__vrecent__", "all" }
         FN.drawSlidingModBar(win, btns, vMods, uiState.vaultModFilter or "all", 2, w - rightReserved - 1, 3, {
             btnPrefix = "v_mod_set_",
             prevId    = "v_mod_prev",
             nextId    = "v_mod_filter",
             pad       = true,
-            labelFn   = function(mid) return (mid == "all") and tr("All", "全部") or FN.getRecipeModLabel(mid) end,
-            bgFn      = function(_, isAct) return isAct and colors.cyan or colors.gray end,
-            fgFn      = function(_, isAct) return isAct and colors.black or colors.white end,
+            labelFn   = function(mid)
+                if mid == "__vfav__" then return tr("*Pin", "★常用") end
+                if mid == "__vrecent__" then return tr("Recent", "最近") end
+                if mid == "all" then return tr("All", "全部") end
+                return FN.getRecipeModLabel(mid)
+            end,
+            bgFn      = function(mid, isAct)
+                if not isAct then return colors.gray end
+                if mid == "__vfav__" then return colors.yellow end
+                if mid == "__vrecent__" then return colors.purple end
+                return colors.cyan
+            end,
+            fgFn      = function(mid, isAct)
+                if not isAct then
+                    if mid == "__vfav__" then return colors.yellow end
+                    return colors.white
+                end
+                if mid == "__vrecent__" then return colors.white end
+                return colors.black
+            end,
         })
 
         local filtered = FN.getFilteredVaultItems()
@@ -3848,7 +4442,13 @@ renderVault = function(win, w, h, btns, isSideScreen)
                     end
                 end
             elseif #filtered == 0 then
-                drawText(win, leftX + 2, vListTop + 1, tr("No matching items", "未找到匹配物品"), colors.brown, colors.gray, leftW - 4)
+                local emptyMsg = tr("No matching items", "未找到匹配物品")
+                if uiState.vaultModFilter == "__vfav__" and uiState.vaultSearch == "" then
+                    emptyMsg = tr("No pinned items (click * on right)", "暂无常用物品，选定物品后点右侧 ★")
+                elseif uiState.vaultModFilter == "__vrecent__" and uiState.vaultSearch == "" then
+                    emptyMsg = tr("No recent pickups yet", "暂无取货记录，取货后自动记在这里")
+                end
+                drawText(win, leftX + 2, vListTop + 1, emptyMsg, colors.brown, colors.gray, leftW - 4)
             else
                 totalPages = math.max(1, math.ceil(math.max(1, #filtered) / listRows))
                 local curVPage = math.max(1, math.min(totalPages, uiState.vaultPage))
@@ -3866,9 +4466,13 @@ renderVault = function(win, w, h, btns, isSideScreen)
                         and string.format("%d%s x%s", it.slots or 1, tr("s", "格"), formatCount(it.count))
                         or ("x" .. formatCount(it.count))
                     local cntW = utf8Width(cntStr)
+                    local isVPin = (uiState.vaultFavs and uiState.vaultFavs[it.id] == true)
                     local hasRec = (FN.findRecipeIdxByOutput(it.id) ~= nil)
                     local nameX = leftX + 2
-                    if hasRec then
+                    if isVPin then
+                        drawText(win, nameX, rowY, ico("*", "★"), colors.yellow, rowBg)
+                        nameX = nameX + (CONFIG.ENABLE_CN_UI and 2 or 1)
+                    elseif hasRec then
                         drawText(win, nameX, rowY, ico("*", "◆"), colors.orange, rowBg)
                         nameX = nameX + (CONFIG.ENABLE_CN_UI and 2 or 1)
                     end
@@ -3903,7 +4507,11 @@ renderVault = function(win, w, h, btns, isSideScreen)
                 local curMin = effA[selItem.id]
                 local invTxt = tr("In Vault: ", "总库存: ") .. tostring(selItem.count)
                 if curMin then invTxt = invTxt .. " <" .. tostring(curMin) end
-                drawText(win, rightX + 1, topY + 4, invTxt, (curMin and selItem.count < curMin) and colors.orange or colors.cyan, colors.gray, rightW - 7)
+                local isSelPin = (uiState.vaultFavs and uiState.vaultFavs[selItem.id] == true)
+                drawText(win, rightX + 1, topY + 4, invTxt, (curMin and selItem.count < curMin) and colors.orange or colors.cyan, colors.gray, rightW - 12)
+                drawButton(win, btns, "v_toggle_vfav", rightX + rightW - 10, topY + 4, 4, isSelPin and ico("*!", "★") or ico("*", "☆"),
+                    isSelPin and colors.yellow or colors.lightGray,
+                    isSelPin and colors.black or colors.brown)
                 drawButton(win, btns, "v_toggle_alert", rightX + rightW - 5, topY + 4, 4, curMin and tr("Alrt", "警*") or tr("Alrt", "警"),
                     curMin and ((selItem.count < curMin) and colors.red or colors.orange) or colors.lightGray,
                     curMin and ((selItem.count < curMin) and colors.white or colors.black) or colors.brown)
@@ -4186,9 +4794,10 @@ renderVault = function(win, w, h, btns, isSideScreen)
         local rsList = uiState.rsStates or {}
         local rsActiveCnt = 0
         for _, st in ipairs(rsList) do if st.active then rsActiveCnt = rsActiveCnt + 1 end end
-        local isKinView = hasKin and (uiState.capView == "kinetic")
-        local isAlrtView = (uiState.capView == "alerts")
-        local isRsView = (uiState.capView == "redstone")
+        local curCapView = isSideScreen and (uiState.secCapView or "storage") or uiState.capView
+        local isKinView = hasKin and (curCapView == "kinetic")
+        local isAlrtView = (curCapView == "alerts")
+        local isRsView = (curCapView == "redstone")
         local tgW = (cardW >= 44) and 10 or 7
         local nextLbl = isRsView and tr("Vaults", "看仓储")
             or (isAlrtView and (rsActiveCnt > 0 and tr("RS:" .. rsActiveCnt, "产线:" .. rsActiveCnt) or tr("RS Line", "产线红石"))
@@ -4209,7 +4818,18 @@ renderVault = function(win, w, h, btns, isSideScreen)
                     and string.format("%s %s/%s SU (%s)", tr("Stress", "总应力"), FN.formatSu(kin.totalStress), FN.formatSu(kin.totalCap),
                         kin.over and tr("OVER!", "过载!") or (tostring(kin.maxPct or 0) .. "%"))
                     or string.format("%s %d/%d  %s:%d", tr("Total", "总占用"), uiState.vaultUsed, uiState.vaultTotal, tr("Frag", "碎格"), uiState.vaultFrags or 0)))
-        drawText(win, padX + 1, sumY, sumTxt, (isAlrtView and lowWarn or (isKinView and kinWarn or capWarn)) and colors.pink or colors.white, colors.gray, cardW - tgW - 3)
+        local idleBtnW = 0
+        if isKinView and #(kin.ctrlList or {}) > 0 and cardW >= 40 then
+            local izOn = (uiState.idleZeroEnabled == true)
+            local izLbl = (cardW >= 50)
+                and (izOn and tr("Idle0:ON", "待机0速:开") or tr("Idle0:OFF", "待机0速:关"))
+                or (izOn and tr("I0:ON", "0速:开") or tr("I0:OF", "0速:关"))
+            idleBtnW = utf8Width(izLbl) + 2
+            drawButton(win, btns, "v_toggle_idle0", padX + cardW - tgW - idleBtnW - 2, sumY, idleBtnW, izLbl,
+                izOn and colors.lime or colors.lightGray, izOn and colors.black or colors.white)
+            idleBtnW = idleBtnW + 1
+        end
+        drawText(win, padX + 1, sumY, sumTxt, (isAlrtView and lowWarn or (isKinView and kinWarn or capWarn)) and colors.pink or colors.white, colors.gray, cardW - tgW - idleBtnW - 3)
         drawButton(win, btns, "v_cap_kin", padX + cardW - tgW - 1, sumY, tgW, nextLbl, nextBg, nextFg)
 
         local barX = padX + 1
@@ -4332,6 +4952,9 @@ renderVault = function(win, w, h, btns, isSideScreen)
             for _, g in ipairs(kin.stressList or {}) do
                 table.insert(kRows, { kind = "stress", data = g })
             end
+            for _, g in ipairs(kin.ctrlList or {}) do
+                table.insert(kRows, { kind = "ctrl", data = g })
+            end
             for _, g in ipairs(kin.speedList or {}) do
                 table.insert(kRows, { kind = "speed", data = g })
             end
@@ -4359,15 +4982,52 @@ renderVault = function(win, w, h, btns, isSideScreen)
                         and string.format("%s %s/%s", g.over and "!" or (g.pct .. "%"), FN.formatSu(g.stress), FN.formatSu(g.cap))
                         or (g.over and "OVER" or (g.pct .. "%"))
                     drawText(win, trackX + trackW + 1, ry, rTxt, (g.over or g.pct >= 85) and colors.pink or colors.cyan, colors.gray, statW + 1)
+                elseif item.kind == "ctrl" then
+                    local g = item.data
+                    local tgt = g.target or 0
+                    local rpmStr = (tgt > 0) and ("+" .. tostring(tgt)) or tostring(tgt)
+                    local rpmCol = (tgt < 0) and colors.orange or ((tgt > 0) and colors.lime or colors.lightGray)
+                    local invBg = (tgt < 0) and colors.orange or colors.purple
+                    local invFg = (tgt < 0) and colors.black or colors.white
+                    if cardW >= 46 then
+                        -- 宽屏布局: 标签 | ±256 | [-64] [-16] [反转] [+16] [+64] [0]
+                        local btnTotal = 28
+                        local valW = 5
+                        local cLblW = math.max(6, cardW - btnTotal - valW - 4)
+                        local bx = padX + cardW - btnTotal - 1
+                        drawText(win, padX + 1, ry, g.label, colors.cyan, colors.gray, cLblW)
+                        drawText(win, bx - valW - 1, ry, string.format("%4s", rpmStr), rpmCol, colors.gray, valW)
+                        drawButton(win, btns, "sc_m64_" .. g.idx, bx,      ry, 4, "-64", colors.blue, colors.white)
+                        drawButton(win, btns, "sc_m16_" .. g.idx, bx + 5,  ry, 4, "-16", colors.lightBlue, colors.black)
+                        drawButton(win, btns, "sc_inv_" .. g.idx, bx + 10, ry, 4, tr("REV", "反转"), invBg, invFg)
+                        drawButton(win, btns, "sc_p16_" .. g.idx, bx + 15, ry, 4, "+16", colors.lime, colors.black)
+                        drawButton(win, btns, "sc_p64_" .. g.idx, bx + 20, ry, 4, "+64", colors.green, colors.white)
+                        drawButton(win, btns, "sc_stp_" .. g.idx, bx + 25, ry, 3, "0",   (tgt == 0) and colors.lightGray or colors.red, (tgt == 0) and colors.black or colors.white)
+                    else
+                        -- 窄屏布局: 标签 | ±256 | [-] [±] [+] [0]
+                        local btnTotal = 15
+                        local valW = 5
+                        local cLblW = math.max(5, cardW - btnTotal - valW - 3)
+                        local bx = padX + cardW - btnTotal - 1
+                        drawText(win, padX + 1, ry, g.label, colors.cyan, colors.gray, cLblW)
+                        drawText(win, bx - valW - 1, ry, string.format("%4s", rpmStr), rpmCol, colors.gray, valW)
+                        drawButton(win, btns, "sc_m16_" .. g.idx, bx,      ry, 3, "-",  colors.lightBlue, colors.black)
+                        drawButton(win, btns, "sc_inv_" .. g.idx, bx + 4,  ry, 3, tr("~", "反"), invBg, invFg)
+                        drawButton(win, btns, "sc_p16_" .. g.idx, bx + 8,  ry, 3, "+",  colors.lime, colors.black)
+                        drawButton(win, btns, "sc_stp_" .. g.idx, bx + 12, ry, 3, "0",  (tgt == 0) and colors.lightGray or colors.red, (tgt == 0) and colors.black or colors.white)
+                    end
                 else
                     local g = item.data
                     local rPct = math.min(100, math.floor((g.rpm / 256) * 100 + 0.5))
+                    local isRev = (g.raw or 0) < 0
+                    local barCol = isRev and colors.orange or colors.cyan
                     drawText(win, padX + 1, ry, g.label, colors.yellow, colors.gray, lblW)
                     FN.fillRect(win, trackX, ry, trackW, 1, colors.black)
                     local fw = math.floor((rPct / 100) * trackW + 0.4)
                     if g.rpm > 0 and fw == 0 then fw = 1 end
-                    if fw > 0 then FN.fillRect(win, trackX, ry, math.min(trackW, fw), 1, colors.cyan) end
-                    drawText(win, trackX + trackW + 1, ry, tostring(g.rpm) .. " RPM", colors.cyan, colors.gray, statW + 1)
+                    if fw > 0 then FN.fillRect(win, trackX, ry, math.min(trackW, fw), 1, barCol) end
+                    local rStr = (g.raw ~= nil and g.raw < 0) and (tostring(g.raw) .. " RPM") or (tostring(g.rpm) .. " RPM")
+                    drawText(win, trackX + trackW + 1, ry, rStr, barCol, colors.gray, statW + 1)
                 end
             end
         else
@@ -4481,11 +5141,55 @@ renderVault = function(win, w, h, btns, isSideScreen)
         drawText(win, 2, h, ico("* ", "● ") .. uiState.toast, tFg, tBg, w - 3)
     else
         FN.fillRect(win, 1, h, w, 1, colors.gray)
-        local info = string.format(" %s:%d  %s:%d  %s:%s",
-            tr("Vlt", "仓"), #STORAGES, tr("Tnk", "罐"), #TANKS,
-            tr("Box", "取货箱"), FN.hasOutputChest() and tr("OK", "就绪") or tr("Unset", "未设"))
-        drawText(win, 1, h, info, colors.brown, colors.gray, w - 12)
-        drawText(win, w - 9, h, tr("Back:B ", "返回:Esc "), colors.lightGray, colors.gray)
+        local rightLim = w - 1
+        local boxTxt = string.format("%s:%s", tr("Box", "取货箱"), FN.hasOutputChest() and tr("OK", "就绪") or tr("Unset", "未设"))
+        local boxW = utf8Width(boxTxt)
+        if rightLim - boxW >= 18 then
+            local boxX = math.max(18, w - boxW - 2)
+            drawText(win, boxX, h, boxTxt, colors.brown, colors.gray)
+            rightLim = boxX - 2
+        end
+        local curX = 2
+        local vltTxt = string.format("%s:%d", tr("Vlt", "仓"), #STORAGES)
+        local vltW = utf8Width(vltTxt)
+        if curX + vltW <= rightLim then
+            drawText(win, curX, h, vltTxt, isStr and colors.lime or colors.brown, colors.gray)
+            table.insert(btns, { id = "v_tab_str", x1 = curX, y1 = h, x2 = curX + vltW - 1, y2 = h })
+            curX = curX + vltW + 2
+        end
+        local tnkTxt = string.format("%s:%d", tr("Tnk", "罐"), #TANKS)
+        local tnkW = utf8Width(tnkTxt)
+        if curX + tnkW <= rightLim then
+            drawText(win, curX, h, tnkTxt, isFld and colors.cyan or colors.brown, colors.gray)
+            table.insert(btns, { id = "v_tab_fld", x1 = curX, y1 = h, x2 = curX + tnkW - 1, y2 = h })
+            curX = curX + tnkW + 2
+        end
+        if kin and kin.hasAny then
+            local kParts = {}
+            local kCol = colors.lime
+            if #(kin.stressList or {}) > 0 then
+                if kin.over then
+                    table.insert(kParts, tr("SU:OVER!", "应力:过载!"))
+                    kCol = colors.red
+                else
+                    table.insert(kParts, string.format("SU:%d%%", kin.maxPct or 0))
+                    if (kin.maxPct or 0) >= 85 then kCol = colors.red
+                    elseif (kin.maxPct or 0) >= 70 then kCol = colors.orange end
+                end
+            end
+            local showRpm = (kin.mainRaw ~= nil) and kin.mainRaw or kin.mainRpm
+            if showRpm ~= nil then
+                local rStr = (showRpm == math.floor(showRpm)) and tostring(math.floor(showRpm)) or string.format("%.1f", showRpm)
+                table.insert(kParts, rStr .. "RPM")
+                if showRpm < 0 and kCol == colors.lime then kCol = colors.orange end
+            end
+            local kTxt = table.concat(kParts, " ")
+            local kW = utf8Width(kTxt)
+            if kW > 0 and curX + kW <= rightLim then
+                drawText(win, curX, h, kTxt, kCol, colors.gray)
+                table.insert(btns, { id = "v_jump_kin", x1 = curX, y1 = h, x2 = curX + kW - 1, y2 = h })
+            end
+        end
     end
 end
 
@@ -4733,19 +5437,20 @@ function FN.handleRunEvent(ev, p1, p2, p3, p4)
             if ev == "monitor_touch" and vaultMonitorName and p1 == vaultMonitorName then
                 for _, b in ipairs(uiState.vaultMonButtons) do
                     if tx >= b.x1 and tx <= b.x2 and ty >= b.y1 and ty <= b.y2 then
-                        if b.id == "v_tab_str" then uiState.vaultSubTab = "storage" FN.refreshVaultIndex()
-                        elseif b.id == "v_tab_fld" then uiState.vaultSubTab = "fluids" FN.refreshFluidTelemetry()
-                        elseif b.id == "v_tab_cap" then uiState.vaultSubTab = "capacity" FN.refreshVaultIndex() FN.refreshKineticTelemetry()
+                        if b.id == "v_tab_str" then uiState.secVaultSubTab = "storage" FN.refreshVaultIndex()
+                        elseif b.id == "v_tab_fld" then uiState.secVaultSubTab = "fluids" FN.refreshFluidTelemetry()
+                        elseif b.id == "v_tab_cap" then uiState.secVaultSubTab = "capacity" FN.refreshVaultIndex() FN.refreshKineticTelemetry()
+                        elseif b.id == "v_jump_kin" then uiState.secVaultSubTab = "capacity" uiState.secCapView = "kinetic" uiState.capPage = 1 FN.refreshKineticTelemetry()
                         elseif b.id == "v_cap_kin" then
                             local hasK = (uiState.kinetic and uiState.kinetic.hasAny)
-                            if uiState.capView == "storage" then
-                                uiState.capView = hasK and "kinetic" or "alerts"
-                            elseif uiState.capView == "kinetic" then
-                                uiState.capView = "alerts"
-                            elseif uiState.capView == "alerts" then
-                                uiState.capView = "redstone"
+                            if uiState.secCapView == "storage" then
+                                uiState.secCapView = hasK and "kinetic" or "alerts"
+                            elseif uiState.secCapView == "kinetic" then
+                                uiState.secCapView = "alerts"
+                            elseif uiState.secCapView == "alerts" then
+                                uiState.secCapView = "redstone"
                             else
-                                uiState.capView = "storage"
+                                uiState.secCapView = "storage"
                             end
                             uiState.capPage = 1
                             FN.refreshKineticTelemetry()
@@ -4753,10 +5458,16 @@ function FN.handleRunEvent(ev, p1, p2, p3, p4)
                         elseif b.id:sub(1, 7) == "rs_tog_" then
                             local idx = tonumber(b.id:sub(8))
                             if idx then FN.cycleRedstoneRuleMode(idx) end
+                        elseif b.id == "v_toggle_idle0" then
+                            FN.toggleIdleZero()
+                        elseif b.id:sub(1, 3) == "sc_" then
+                            FN.handleSpeedCtrlButton(b.id)
+                        elseif b.id == "v_toggle_vfav" and uiState.vaultSelId then
+                            FN.toggleVaultFav(uiState.vaultSelId)
                         elseif b.id == "v_toggle_alert" and uiState.vaultSelId then
                             local _, msg = FN.toggleItemAlert(uiState.vaultSelId, uiState.vaultQty)
                             FN.setToast(msg, 2.5)
-                        elseif b.id == "v_tab_kit" then uiState.vaultSubTab = "kits" FN.refreshVaultIndex()
+                        elseif b.id == "v_tab_kit" then uiState.secVaultSubTab = "kits" FN.refreshVaultIndex()
                         elseif b.id == "v_mod_filter" or b.id == "v_mod_prev" then
                             local mods = uiState.vaultMods or { "all" }
                             local cur = 1
@@ -5757,6 +6468,7 @@ function FN.runProduction(rec)
     local toChest = (uiState.outputDest == "chest" and FN.hasOutputChest())
     uiState.prevMode = uiState.mode
     uiState.mode = "run"
+    FN.wakeSpeedControllers()
     uiState.cartActive = false
     uiState.autoActive = false
     uiState.mainTask = rec.name
@@ -5849,6 +6561,7 @@ function FN.runProduction(rec)
     uiState.mode = "menu"
     uiState.stopRequested = false
     uiState.stockCache.idx = -1
+    FN.sleepSpeedControllers(true)
     FN.drawUI(true)
 end
 
@@ -5862,6 +6575,7 @@ function FN.runCartProduction()
 
     uiState.prevMode = uiState.mode
     uiState.mode = "run"
+    FN.wakeSpeedControllers()
     uiState.cartActive = true
     uiState.autoActive = false
     uiState.cartOrderTot = #queue
@@ -5954,6 +6668,7 @@ function FN.runCartProduction()
     uiState.mode = "menu"
     uiState.stopRequested = false
     uiState.stockCache.idx = -1
+    FN.sleepSpeedControllers(true)
     FN.drawUI(true)
 end
 
@@ -5975,6 +6690,7 @@ function FN.checkAndRunPassive()
                     if batch > 0 then
                         local returnMode = (uiState.mode == "auto") and "auto" or "menu"
                         uiState.mode = "run"
+                        FN.wakeSpeedControllers()
                         uiState.autoActive = true
                         uiState.cartActive = false
                         uiState.mainTask = rec.name
@@ -6111,6 +6827,12 @@ function FN.handleHostRemoteCmd(msg)
             FN.broadcastState(true, true)
             FN.drawUI(true)
         end
+    elseif act == "vault_toggle_vfav" then
+        if msg.itemId then
+            FN.toggleVaultFav(msg.itemId)
+            FN.broadcastState(true, true)
+            FN.drawUI(true)
+        end
     elseif act == "vault_deposit" then
         FN.depositFromOutputChest()
         FN.broadcastState(true, true)
@@ -6133,6 +6855,14 @@ function FN.handleHostRemoteCmd(msg)
         FN.toggleFavorite(msg.name)
         FN.broadcastState(false, true)
         FN.drawUI(true)
+    elseif act == "speed_ctrl" and msg.idx then
+        FN.adjustSpeedController(msg.idx, msg.mode, msg.delta)
+        FN.broadcastState(true, true)
+        FN.drawUI(true)
+    elseif act == "toggle_idle_zero" then
+        FN.toggleIdleZero()
+        FN.broadcastState(true, true)
+        FN.drawUI(true)
     elseif act == "start_single" then
         local rec = RECIPES[msg.recIdx or 1]
         if rec and getMissingStation(rec) == nil and #STORAGES > 0 then
@@ -6142,7 +6872,8 @@ function FN.handleHostRemoteCmd(msg)
     end
 end
 
-function FN.handleButton(id, maxPage)
+function FN.handleButton(id, maxPage, grp)
+    local isSide = (grp == "vault")
     if id:sub(1, 4) == "sel_" then uiState.selectedIdx = tonumber(id:sub(5)) or 1 uiState.menuSearching = false return
     elseif id:sub(1, 4) == "cat_" then uiState.category = id:sub(5) uiState.page = 1 uiState.menuSearching = false return
     elseif id == "rmod_cycle" or id == "rmod_prev" then
@@ -6174,6 +6905,27 @@ function FN.handleButton(id, maxPage)
         return
     elseif id == "m_focus_search" then uiState.menuSearching = not uiState.menuSearching return
     elseif id == "m_clear_search" then uiState.menuSearch = "" uiState.menuSearching = false uiState.page = 1 return
+    elseif id == "hide_rec" then
+        local r = RECIPES[uiState.selectedIdx]
+        if r then
+            FN.hideRecipe(r.name)
+            local f = FN.getFilteredRecipes()
+            if #f > 0 then uiState.selectedIdx = f[1].idx end
+        end
+        return
+    elseif id == "hide_mod" then
+        FN.hideMod(uiState.recipeModFilter)
+        return
+    elseif id == "unhide_all" then
+        FN.clearHidden()
+        return
+    elseif id == "toggle_craftable" then
+        uiState.onlyCraftable = not uiState.onlyCraftable
+        uiState.page = 1
+        local f = FN.getFilteredRecipes()
+        if #f > 0 then uiState.selectedIdx = f[1].idx end
+        FN.setToast(uiState.onlyCraftable and tr("Filter: Craftable only", "已开启：仅显示原料足够的配方") or tr("Filter: All recipes", "已关闭：显示全部配方"), 2.2, "info")
+        return
     elseif id == "toggle_fav" then
         local r = RECIPES[uiState.selectedIdx]
         if r then
@@ -6213,12 +6965,27 @@ function FN.handleButton(id, maxPage)
     elseif id == "close_bom" then uiState.mode = "menu" return
     elseif id == "b_prev" then uiState.bomPage = math.max(1, uiState.bomPage - 1) return
     elseif id == "b_next" then uiState.bomPage = uiState.bomPage + 1 return
-    elseif id == "open_vault" then
+    elseif id == "open_vault" or id == "open_vault_fld" or id == "open_vault_kin" or id == "open_vault_alrt" then
         uiState.mode = "vault"
         uiState.vaultSearching = false
-        if (os.clock() - uiState.lastSnapTime) > 3 then
-            FN.refreshVaultIndex()
+        if id == "open_vault_fld" then
+            uiState.vaultSubTab = "fluids"
             FN.refreshFluidTelemetry()
+        elseif id == "open_vault_kin" then
+            uiState.vaultSubTab = "capacity"
+            uiState.capView = "kinetic"
+            uiState.capPage = 1
+            FN.refreshKineticTelemetry()
+        elseif id == "open_vault_alrt" then
+            uiState.vaultSubTab = "capacity"
+            uiState.capView = "alerts"
+            uiState.capPage = 1
+            FN.refreshVaultIndex()
+        else
+            if (os.clock() - uiState.lastSnapTime) > 3 then
+                FN.refreshVaultIndex()
+                FN.refreshFluidTelemetry()
+            end
         end
         return
     elseif id == "close_vault" then
@@ -6226,32 +6993,47 @@ function FN.handleButton(id, maxPage)
         uiState.vaultSearching = false
         return
     elseif id == "v_tab_str" then
-        uiState.vaultSubTab = "storage"
+        if isSide then uiState.secVaultSubTab = "storage" else uiState.vaultSubTab = "storage" end
         uiState.vaultSearching = false
         FN.refreshVaultIndex()
         return
     elseif id == "v_tab_fld" then
-        uiState.vaultSubTab = "fluids"
+        if isSide then uiState.secVaultSubTab = "fluids" else uiState.vaultSubTab = "fluids" end
         uiState.vaultSearching = false
         FN.refreshFluidTelemetry()
         return
     elseif id == "v_tab_cap" then
-        uiState.vaultSubTab = "capacity"
+        if isSide then uiState.secVaultSubTab = "capacity" else uiState.vaultSubTab = "capacity" end
         uiState.vaultSearching = false
         FN.refreshVaultIndex()
         FN.refreshKineticTelemetry()
         return
+    elseif id == "v_jump_kin" then
+        if isSide then
+            uiState.secVaultSubTab = "capacity"
+            uiState.secCapView = "kinetic"
+        else
+            uiState.vaultSubTab = "capacity"
+            uiState.capView = "kinetic"
+        end
+        uiState.capPage = 1
+        uiState.vaultSearching = false
+        FN.refreshKineticTelemetry()
+        return
     elseif id == "v_cap_kin" then
         local hasK = (uiState.kinetic and uiState.kinetic.hasAny)
-        if uiState.capView == "storage" then
-            uiState.capView = hasK and "kinetic" or "alerts"
-        elseif uiState.capView == "kinetic" then
-            uiState.capView = "alerts"
-        elseif uiState.capView == "alerts" then
-            uiState.capView = "redstone"
+        local curV = isSide and uiState.secCapView or uiState.capView
+        local nxtV
+        if curV == "storage" then
+            nxtV = hasK and "kinetic" or "alerts"
+        elseif curV == "kinetic" then
+            nxtV = "alerts"
+        elseif curV == "alerts" then
+            nxtV = "redstone"
         else
-            uiState.capView = "storage"
+            nxtV = "storage"
         end
+        if isSide then uiState.secCapView = nxtV else uiState.capView = nxtV end
         uiState.capPage = 1
         FN.refreshKineticTelemetry()
         FN.updateRedstoneLines()
@@ -6260,6 +7042,15 @@ function FN.handleButton(id, maxPage)
         local idx = tonumber(id:sub(8))
         if idx then FN.cycleRedstoneRuleMode(idx) end
         return
+    elseif id == "v_toggle_idle0" then
+        FN.toggleIdleZero()
+        return
+    elseif id:sub(1, 3) == "sc_" then
+        FN.handleSpeedCtrlButton(id)
+        return
+    elseif id == "v_toggle_vfav" then
+        if uiState.vaultSelId then FN.toggleVaultFav(uiState.vaultSelId) end
+        return
     elseif id == "v_toggle_alert" then
         if uiState.vaultSelId then
             local _, msg = FN.toggleItemAlert(uiState.vaultSelId, uiState.vaultQty)
@@ -6267,7 +7058,7 @@ function FN.handleButton(id, maxPage)
         end
         return
     elseif id == "v_tab_kit" then
-        uiState.vaultSubTab = "kits"
+        if isSide then uiState.secVaultSubTab = "kits" else uiState.vaultSubTab = "kits" end
         uiState.vaultSearching = false
         FN.refreshVaultIndex()
         return
@@ -6561,6 +7352,7 @@ local BOOT_STATIONS = {
     { key = "crush",   label = "Crusher",   cn = "粉碎轮" },
     { key = "saw",     label = "Mech Saw",  cn = "动力锯" },
     { key = "craft",   label = "Crafter 5x5", cn = "5x5合成器" },
+    { key = "speedctrl", label = "Speed Ctrl", cn = "转速控制" },
 }
 
 function FN.renderBootFrame(win, w, h, boot)
@@ -6626,6 +7418,13 @@ function FN.renderBootFrame(win, w, h, boot)
                     dot, dotCol, badge, badgeCol = "\7", colors.orange, "+" .. stState, colors.orange
                 elseif stState == "ok" then
                     dot, dotCol, badge, badgeCol = "\7", colors.lime, tr("CLEAN", "已净"), colors.lime
+                elseif type(stState) == "string" and stState:sub(1, 4) == "rpm:" then
+                    local rVal = tonumber(stState:sub(5)) or 0
+                    local rStr = (rVal > 0) and ("+" .. tostring(rVal)) or tostring(rVal)
+                    dot = "\7"
+                    dotCol = (rVal < 0) and colors.orange or ((rVal > 0) and colors.cyan or colors.lightGray)
+                    badge = rStr .. "R"
+                    badgeCol = dotCol
                 end
 
                 local lbl = CONFIG.ENABLE_CN_UI and info.cn or info.label
@@ -6663,29 +7462,54 @@ function FN.runBootSequence()
 
     boot.pct = 0.22
     boot.stepText = tr("Storage & network online", "仓储与网络已就绪")
-    boot.subText  = string.format("%s:%d  %s:%d", tr("Vaults", "保险库"), #STORAGES, tr("Tanks", "储罐"), #TANKS)
+    boot.subText  = string.format("%s:%d  %s:%d%s",
+        tr("Vaults", "保险库"), #STORAGES, tr("Tanks", "储罐"), #TANKS,
+        (#SPEED_CONTROLLERS > 0) and string.format("  %s:%d", tr("Ctrl", "调速"), #SPEED_CONTROLLERS) or "")
     FN.drawBoot(boot)
     sleep(0.20)
 
     local totalSt = #BOOT_STATIONS
     for i, info in ipairs(BOOT_STATIONS) do
         boot.pct = 0.25 + (i / totalSt) * 0.70
-        local ready = FN.isStationReady(info.key)
-        if ready then
-            boot.states[info.key] = "scan"
-            boot.stepText = tr("Sweeping ", "巡检清台: ") .. (CONFIG.ENABLE_CN_UI and info.cn or info.label)
-            boot.subText  = tr("Checking for stuck materials...", "检查残留卡住的物料...")
-            FN.drawBoot(boot)
-
-            local got = FN.cleanSingleStation(STATIONS[info.key])
-            boot.rescued = boot.rescued + got
-            boot.states[info.key] = (got > 0) and got or "ok"
-            FN.drawBoot(boot)
-            sleep(0.07)
+        if info.key == "speedctrl" then
+            if #SPEED_CONTROLLERS > 0 then
+                boot.states[info.key] = "scan"
+                boot.stepText = tr("Checking ", "检测动力: ") .. (CONFIG.ENABLE_CN_UI and info.cn or info.label)
+                boot.subText  = string.format(tr("Found %d speed controller(s)...", "已接入 %d 个转速控制器..."), #SPEED_CONTROLLERS)
+                FN.drawBoot(boot)
+                sleep(0.06)
+                local okT, tgt = pcall(SPEED_CONTROLLERS[1].wrap.getTargetSpeed)
+                if okT and type(tgt) == "number" then
+                    local tRpm = math.floor(tgt + (tgt >= 0 and 0.5 or -0.5))
+                    boot.states[info.key] = "rpm:" .. tostring(tRpm)
+                else
+                    boot.states[info.key] = "ok"
+                end
+                FN.drawBoot(boot)
+                sleep(0.07)
+            else
+                boot.states[info.key] = "off"
+                FN.drawBoot(boot)
+                sleep(0.03)
+            end
         else
-            boot.states[info.key] = "off"
-            FN.drawBoot(boot)
-            sleep(0.03)
+            local ready = FN.isStationReady(info.key)
+            if ready then
+                boot.states[info.key] = "scan"
+                boot.stepText = tr("Sweeping ", "巡检清台: ") .. (CONFIG.ENABLE_CN_UI and info.cn or info.label)
+                boot.subText  = tr("Checking for stuck materials...", "检查残留卡住的物料...")
+                FN.drawBoot(boot)
+
+                local got = FN.cleanSingleStation(STATIONS[info.key])
+                boot.rescued = boot.rescued + got
+                boot.states[info.key] = (got > 0) and got or "ok"
+                FN.drawBoot(boot)
+                sleep(0.07)
+            else
+                boot.states[info.key] = "off"
+                FN.drawBoot(boot)
+                sleep(0.03)
+            end
         end
     end
 
@@ -6712,10 +7536,12 @@ FN.applyAllPalettes()
 if role == "remote" then
     FN.sendWireless({ kind = "factory_cmd", action = "sync_req" })
 else
+    FN.loadIdleZeroState()
     FN.runBootSequence()
     FN.refreshVaultIndex()
     FN.refreshFluidTelemetry()
     FN.refreshKineticTelemetry()
+    if uiState.idleZeroEnabled then FN.sleepSpeedControllers(true) end
 end
 FN.drawUI(true)
 
@@ -6736,8 +7562,9 @@ while true do
     elseif ev == "timer" and p1 == autoTimer then
         if role == "host" and uiState.mode ~= "run" then
             FN.refreshVaultIndex()
+            FN.sleepSpeedControllers(false)
             FN.refreshKineticTelemetry()
-            if (uiState.mode == "vault" or vaultMonitor) and uiState.vaultSubTab == "fluids" then
+            if (uiState.mode == "vault" and uiState.vaultSubTab == "fluids") or (vaultMonitor and uiState.secVaultSubTab == "fluids") then
                 FN.refreshFluidTelemetry()
                 FN.drawUI(false)
             elseif uiState.mode == "auto" or (uiState.kinetic and uiState.kinetic.hasAny) then
@@ -6778,7 +7605,7 @@ while true do
                         local needSync = (b.id == "add_cart" or b.id == "cart_clear" or b.id:sub(1, 2) == "c_"
                             or b.id == "toggle_dest" or b.id == "dest_storage" or b.id == "dest_chest"
                             or b.id == "rescan" or b.id == "v_pickup" or b.id == "v_deposit" or b.id == "v_defrag" or b.id == "v_craft_cart" or b.id == "v_craft_now" or b.id == "v_kit_take" or b.id == "v_kit_cart" or b.id == "v_kit_record" or b.id == "v_kit_del" or b.id == "v_toggle_alert" or b.id == "toggle_fav")
-                        FN.handleButton(b.id, b.maxPage)
+                        FN.handleButton(b.id, b.maxPage, grp)
                         FN.drawUI(needSync)
                     end
                     break

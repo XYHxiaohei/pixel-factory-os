@@ -323,6 +323,10 @@ local osState = {
         subTab        = "list", -- "list" | "live"
         synced        = false,
         category      = "all",
+        modFilter     = "fav",   -- "fav"(默认仅显示收藏) | "all" | "<modid>"
+        subCat        = nil,     -- 二级菜单子分类
+        dirLevel      = "fav",   -- "fav" | "mods" | "subcats" | "items"
+        vaultDirLevel = "items", -- "items" | "mods" | "subcats" 
         search        = "",
         searching     = false,
         favs          = {},
@@ -354,12 +358,15 @@ local osState = {
         stopRequested = false,
         logs          = {},
         vaultItems    = {},
+        vaultFavs     = {},
+        vaultRecent   = {},
         vaultUsed     = 0,
         vaultTotal    = 0,
         vaultSearch   = "",
         vaultSearching = false,
         vaultSubView  = "items", -- "items" | "kits"
         vaultModFilter = "all",
+        vaultSubCat    = nil,
         vaultTopHogs  = false,
         vaultPage     = 1,
         vaultSelId    = nil,
@@ -368,7 +375,9 @@ local osState = {
         kitSelIdx     = 1,
         fluidList     = {},
         fluidPage     = 1,
-        kinetic       = { hasAny = false, maxPct = 0, over = false, mainRpm = nil, stressList = {}, speedList = {} },
+        kinetic       = { hasAny = false, maxPct = 0, over = false, mainRpm = nil, mainRaw = nil, stressList = {}, speedList = {}, ctrlList = {} },
+        fluidSubTab   = "fluids", -- "fluids" | "kinetic"
+        kinPage       = 1,
         lowStock      = {},
         history       = {}
     },
@@ -496,6 +505,172 @@ local function isChestOut()
     return osState.fac.outputDest == "chest" and osState.fac.hasChest
 end
 
+local function getPadRecipeMod(rec)
+    if not rec then return "minecraft" end
+    if rec.mod and rec.mod ~= "" then return tostring(rec.mod):lower() end
+    local out = tostring(rec.output or "")
+    local ns = out:match("^([^:]+):")
+    return (ns and ns ~= "") and ns:lower() or "minecraft"
+end
+
+local function getPadModLabel(modId)
+    if modId == "fav" then return tr("*Fav", "★藏") end
+    if modId == "all" then return tr("All", "全部") end
+    local low = tostring(modId or ""):lower()
+    if CONFIG.ENABLE_CN_UI and osState and osState.fac and type(osState.fac.modLabels) == "table" and osState.fac.modLabels[low] then
+        return osState.fac.modLabels[low]
+    end
+    local cnMap = {
+        minecraft              = "原版",
+        create                 = "机械",
+        createaddition         = "新纪",
+        createdieselgenerators = "柴油",
+        farmersdelight         = "农夫",
+        farm_and_charm         = "农庄",
+        kaleidoscope_cookery   = "森罗",
+        aeronautics            = "航空",
+        create_aeronautics     = "航空",
+        computercraft          = "电脑",
+        sophisticatedstorage   = "精妙",
+        storagedrawers         = "抽屉",
+    }
+    local enMap = {
+        minecraft          = "MC",
+        create             = "Cre",
+        createaddition     = "CA",
+        farmersdelight     = "FD",
+        aeronautics        = "Aero",
+        create_aeronautics = "Aero",
+    }
+    if CONFIG.ENABLE_CN_UI and cnMap[low] then return cnMap[low] end
+    if enMap[low] then return enMap[low] end
+    local pretty = low:sub(1, 1):upper() .. low:sub(2)
+    return (#pretty > 5) and pretty:sub(1, 5) or pretty
+end
+
+local function getPadSubLabel(subId)
+    local map = {
+        __ALL__ = { en = "All in Group", cn = "全部展开" },
+        tech    = { en = "Redstone/Tech", cn = "红石与机械" },
+        tools   = { en = "Tools & Gear",  cn = "工具与装备" },
+        build   = { en = "Building",      cn = "建筑与石木" },
+        decor   = { en = "Functional",    cn = "功能与装饰" },
+        mat     = { en = "Ores & Mat",    cn = "矿物与材料" },
+        food    = { en = "Food & Cook",   cn = "食物与烹饪" },
+        misc    = { en = "Other Items",   cn = "其他物品" },
+    }
+    local m = map[subId]
+    return m and tr(m.en, m.cn) or tostring(subId or "-")
+end
+
+local function getPadRecipeMods()
+    local seen, mods = {}, {}
+    for _, rec in ipairs(osState.fac.recipes) do
+        local m = getPadRecipeMod(rec)
+        if not seen[m] then seen[m] = true table.insert(mods, m) end
+    end
+    table.sort(mods, function(a, b)
+        if a == "create" then return true end
+        if b == "create" then return false end
+        if a == "minecraft" then return true end
+        if b == "minecraft" then return false end
+        return a < b
+    end)
+    local out = { "fav", "all" }
+    for _, m in ipairs(mods) do table.insert(out, m) end
+    return out
+end
+
+local function getPadRecipeModCounts()
+    local fac = osState.fac
+    local kinds = nil
+    if fac.category ~= "all" then
+        for _, c in ipairs(CATEGORIES) do
+            if c.id == fac.category then kinds = c.kinds break end
+        end
+    end
+    local counts, total = {}, 0
+    for _, rec in ipairs(fac.recipes) do
+        if (fac.category == "all") or (kinds and kinds[rec.kind]) then
+            local m = getPadRecipeMod(rec)
+            counts[m] = (counts[m] or 0) + 1
+            total = total + 1
+        end
+    end
+    local mods = {}
+    for m, c in pairs(counts) do table.insert(mods, { id = m, count = c }) end
+    table.sort(mods, function(a, b)
+        if a.id == "create" then return true end
+        if b.id == "create" then return false end
+        if a.id == "minecraft" then return true end
+        if b.id == "minecraft" then return false end
+        return a.count > b.count
+    end)
+    local byId = {}
+    for _, it in ipairs(osState.fac.vaultItems) do byId[it.id] = true end
+    local favCnt, recCnt = 0, 0
+    for id, v in pairs(osState.fac.vaultFavs or {}) do
+        if v and byId[id] then favCnt = favCnt + 1 end
+    end
+    for _, id in ipairs(osState.fac.vaultRecent or {}) do
+        if byId[id] then recCnt = recCnt + 1 end
+    end
+    local out = {
+        { id = "__vfav__",    count = favCnt },
+        { id = "__vrecent__", count = recCnt },
+    }
+    if total > 0 then table.insert(out, { id = "all", count = total }) end
+    for _, e in ipairs(mods) do table.insert(out, e) end
+    return out
+end
+
+local function getPadVaultModCounts()
+    local counts, total = {}, 0
+    for _, it in ipairs(osState.fac.vaultItems) do
+        local m = it.mod or (it.id and it.id:match("^([^:]+):")) or "other"
+        counts[m] = (counts[m] or 0) + 1
+        total = total + 1
+    end
+    local mods = {}
+    for m, c in pairs(counts) do table.insert(mods, { id = m, count = c }) end
+    table.sort(mods, function(a, b)
+        if a.count == b.count then return a.id < b.id end
+        return a.count > b.count
+    end)
+    local out = {}
+    if total > 0 then table.insert(out, { id = "all", count = total }) end
+    for _, e in ipairs(mods) do table.insert(out, e) end
+    return out
+end
+
+local function getPadSubFolders()
+    local fac = osState.fac
+    local kinds = nil
+    if fac.category ~= "all" then
+        for _, c in ipairs(CATEGORIES) do
+            if c.id == fac.category then kinds = c.kinds break end
+        end
+    end
+    local modF = fac.modFilter or "fav"
+    local counts, total = {}, 0
+    for _, rec in ipairs(fac.recipes) do
+        local catOk = (fac.category == "all") or (kinds and kinds[rec.kind])
+        local modOk = (modF == "all") or (getPadRecipeMod(rec) == modF)
+        if catOk and modOk then
+            local sc = rec.subcat or "misc"
+            counts[sc] = (counts[sc] or 0) + 1
+            total = total + 1
+        end
+    end
+    local order = { "tech", "mat", "tools", "decor", "build", "food", "misc" }
+    local folders = {}
+    if total > 0 then table.insert(folders, { id = "__ALL__", count = total }) end
+    for _, sc in ipairs(order) do
+        if (counts[sc] or 0) > 0 then table.insert(folders, { id = sc, count = counts[sc] }) end
+    end
+    return folders
+end
+
 local function getFilteredRecipes()
     local fac = osState.fac
     local kinds = nil
@@ -505,20 +680,38 @@ local function getFilteredRecipes()
         end
     end
     local q = (fac.search or ""):lower()
+    local modF = fac.modFilter or "fav"
     local favOut, normOut = {}, {}
     for i, rec in ipairs(fac.recipes) do
         local catOk = (fac.category == "all") or (kinds and kinds[rec.kind])
-        if catOk then
+        local isFav = (fac.favs[rec.name] == true)
+        local modOk = true
+        if q == "" then
+            if modF == "fav" then
+                modOk = isFav
+            elseif modF ~= "all" then
+                modOk = (getPadRecipeMod(rec) == modF)
+            end
+        elseif modF ~= "all" and modF ~= "fav" then
+            modOk = (getPadRecipeMod(rec) == modF)
+        end
+        local subOk = true
+        if q == "" and modF ~= "fav" and fac.subCat and fac.subCat ~= "__ALL__" then
+            subOk = ((rec.subcat or "misc") == fac.subCat)
+        end
+        if catOk and modOk and subOk then
             local matchOk = true
             if q ~= "" then
                 local cn = recLabel(rec):lower()
                 local en = (rec.name or ""):lower()
+                local outId = (rec.output or ""):lower()
+                local modId = getPadRecipeMod(rec)
                 local tag = ((KIND_META[rec.kind] and KIND_META[rec.kind].tag) or ""):lower()
-                matchOk = cn:find(q, 1, true) or en:find(q, 1, true) or tag:find(q, 1, true)
+                matchOk = cn:find(q, 1, true) or en:find(q, 1, true) or outId:find(q, 1, true) or modId:find(q, 1, true) or tag:find(q, 1, true)
             end
             if matchOk then
                 local e = { idx = i, rec = rec }
-                if fac.favs[rec.name] then table.insert(favOut, e) else table.insert(normOut, e) end
+                if isFav then table.insert(favOut, e) else table.insert(normOut, e) end
             end
         end
     end
@@ -623,9 +816,11 @@ local function renderHome(win, w, h)
         table.insert(osState.buttons, { id = "open_vault", x1 = 2, y1 = 4, x2 = w - 1, y2 = 4 })
     elseif fac.kinetic and fac.kinetic.hasAny then
         local kin = fac.kinetic
-        local kCol = (kin.over or (kin.maxPct or 0) >= 85) and colors.red or ((kin.maxPct or 0) >= 70 and colors.orange or colors.cyan)
-        local rTxt = (kin.mainRpm ~= nil) and (" " .. tostring(kin.mainRpm) .. "RPM") or ""
+        local showRpm = (kin.mainRaw ~= nil) and kin.mainRaw or kin.mainRpm
+        local kCol = (kin.over or (kin.maxPct or 0) >= 85) and colors.red or (((kin.maxPct or 0) >= 70 or (showRpm and showRpm < 0)) and colors.orange or colors.cyan)
+        local rTxt = (showRpm ~= nil) and (" " .. tostring(showRpm) .. "RPM") or ""
         drawText(win, 2, 4, string.format("%s SU:%s%s", ico("*", "◆"), kin.over and "OVER!" or (tostring(kin.maxPct or 0) .. "%"), rTxt), kCol, colors.black, w - 2)
+        table.insert(osState.buttons, { id = "open_kinetic", x1 = 2, y1 = 4, x2 = w - 1, y2 = 4 })
     end
 
     -- 2. 桌面 Pixel 音乐快捷播放小组件（第 5..8 行）
@@ -713,14 +908,16 @@ local function renderFactoryApp(win, w, h)
             local kin = fac.kinetic
             if kin and kin.hasAny then
                 local kPct = math.min(100, kin.maxPct or 0)
-                local kCol = (kin.over or kPct >= 85) and colors.red or ((kPct >= 70) and colors.orange or colors.lime)
-                local rTxt = (kin.mainRpm ~= nil) and (" " .. tostring(kin.mainRpm) .. "RPM") or ""
+                local showRpm = (kin.mainRaw ~= nil) and kin.mainRaw or kin.mainRpm
+                local kCol = (kin.over or kPct >= 85) and colors.red or ((kPct >= 70 or (showRpm and showRpm < 0)) and colors.orange or colors.lime)
+                local rTxt = (showRpm ~= nil) and (" " .. tostring(showRpm) .. "RPM") or ""
                 drawText(win, 3, 9, string.format("SU:%s%s", kin.over and "OVER!" or (kPct .. "%"), rTxt), kCol, colors.gray, w - 4)
                 local bw = w - 4
                 fillRect(win, 3, 10, bw, 1, colors.black)
                 local fw = math.floor((kPct / 100) * bw + 0.4)
                 if (kin.totalStress or 0) > 0 and fw == 0 then fw = 1 end
                 if fw > 0 then fillRect(win, 3, 10, math.min(bw, fw), 1, kCol) end
+                table.insert(osState.buttons, { id = "open_kinetic", x1 = 2, y1 = 9, x2 = w - 1, y2 = 10 })
             end
             drawPill(win, "f_sub_list", 2, 12, w - 2, tr("Browse Recipes", "去选择配方"), colors.blue, colors.lime)
             local hList = fac.history or {}
@@ -814,29 +1011,108 @@ local function renderFactoryApp(win, w, h)
     drawPill(win, "f_fav", w - 2, 4, 3, isFavSel and ico("*", "★") or ico("+", "☆"),
         isFavSel and colors.yellow or colors.lightGray, isFavSel and colors.black or colors.white)
 
-    local listTop = 5
-    local listRows = math.max(3, h - 12)
+    -- 第 5 行：竖排目录导航条（[★收藏] [目录] + 当前路径面包屑）
+    local navBarY = 5
+    fillRect(win, 1, navBarY, w, 1, colors.black)
+    local dl = fac.dirLevel or "fav"
+    local isFavView = (dl == "fav")
+    local favW = utf8Width(tr("*Fav", "★藏")) + 1
+    local dirW = utf8Width(tr("Dirs", "目录")) + 1
+    drawPill(win, "f_dir_fav", 1, navBarY, favW, tr("*Fav", "★藏"),
+        isFavView and colors.yellow or colors.gray, isFavView and colors.black or colors.white)
+    drawPill(win, "f_open_dirs", 1 + favW + 1, navBarY, dirW, tr("Dirs", "目录"),
+        (not isFavView) and colors.lime or colors.gray, (not isFavView) and colors.black or colors.white)
+    local pathX = 1 + favW + dirW + 2
+    if pathX <= w then
+        local pathTxt = isFavView and tr("Favorites", "我的收藏")
+            or (dl == "mods" and tr("Pick Mod", "选择模组")
+            or (dl == "subcats" and getPadModLabel(fac.modFilter)
+            or (getPadModLabel(fac.modFilter) .. ">" .. getPadSubLabel(fac.subCat))))
+        drawText(win, pathX, navBarY, pathTxt, colors.cyan, colors.black, w - pathX + 1)
+    end
+
+    local listTop = 6
+    local listRows = math.max(3, h - 13)
+    local showMods = fac.synced and (#fac.recipes > 0) and (not hasQ) and (dl == "mods")
+    local showSubs = fac.synced and (#fac.recipes > 0) and (not hasQ) and (dl == "subcats")
     local filtered = getFilteredRecipes()
     local selFound = false
     for _, e in ipairs(filtered) do if e.idx == fac.selectedIdx then selFound = true break end end
     if not selFound and #filtered > 0 then fac.selectedIdx = filtered[1].idx end
 
-    local totalPages = math.max(1, math.ceil(math.max(1, #filtered) / listRows))
-    if fac.page > totalPages then fac.page = totalPages end
-    if fac.page < 1 then fac.page = 1 end
+    local drawTop = listTop
+    local drawRows = listRows
+    if fac.synced and (not hasQ) and (dl == "subcats" or dl == "items") then
+        fillRect(win, 1, drawTop, w, 1, colors.lightGray)
+        local backId = (dl == "subcats") and "f_open_dirs" or "f_dir_back_subs"
+        local backLbl = (dl == "subcats") and tr("<Mods", "<模组") or tr("<Dirs", "<分类")
+        local bw = utf8Width(backLbl)
+        drawPill(win, backId, 1, drawTop, bw, backLbl, colors.blue, colors.white)
+        local crumb = (dl == "subcats") and getPadModLabel(fac.modFilter) or getPadSubLabel(fac.subCat)
+        drawText(win, bw + 2, drawTop, crumb, colors.yellow, colors.lightGray, w - bw - 1)
+        drawTop = drawTop + 1
+        drawRows = math.max(2, drawRows - 1)
+    end
 
-    fillRect(win, 1, listTop, w, listRows, colors.gray)
+    local totalPages = 1
+    fillRect(win, 1, drawTop, w, drawRows, colors.gray)
     if not fac.synced or #fac.recipes == 0 then
-        drawText(win, 2, listTop + 1, tr("Linking CH:", "连接工厂:") .. CONFIG.FACTORY_CHANNEL, colors.yellow, colors.gray, w - 2)
+        drawText(win, 2, drawTop + 1, tr("Linking CH:", "连接工厂:") .. CONFIG.FACTORY_CHANNEL, colors.yellow, colors.gray, w - 2)
+    elseif showMods then
+        local mFolders = getPadRecipeModCounts()
+        totalPages = math.max(1, math.ceil(math.max(1, #mFolders) / drawRows))
+        if fac.page > totalPages then fac.page = totalPages end
+        if fac.page < 1 then fac.page = 1 end
+        local sP = (fac.page - 1) * drawRows + 1
+        local eP = math.min(#mFolders, sP + drawRows - 1)
+        for p = sP, eP do
+            local mf = mFolders[p]
+            local rowY = drawTop + (p - sP)
+            local isAllM = (mf.id == "all")
+            local rowBg = isAllM and colors.lightGray or colors.gray
+            fillRect(win, 1, rowY, w, 1, rowBg)
+            drawText(win, 1, rowY, isAllM and ico("*", "◆") or ico(">", "▸"), isAllM and colors.lime or colors.yellow, rowBg)
+            local cStr = string.format("(%d)", mf.count)
+            drawText(win, 3, rowY, getPadModLabel(mf.id), isAllM and colors.lime or colors.white, rowBg, w - #cStr - 3)
+            drawText(win, w - #cStr + 1, rowY, cStr, colors.cyan, rowBg)
+            table.insert(osState.buttons, { id = "f_pick_mod_" .. mf.id, x1 = 1, y1 = rowY, x2 = w, y2 = rowY })
+        end
+    elseif showSubs then
+        local folders = getPadSubFolders()
+        totalPages = math.max(1, math.ceil(math.max(1, #folders) / drawRows))
+        if fac.page > totalPages then fac.page = totalPages end
+        if fac.page < 1 then fac.page = 1 end
+        local fStart = (fac.page - 1) * drawRows + 1
+        local fEnd = math.min(#folders, fStart + drawRows - 1)
+        for fpos = fStart, fEnd do
+            local fd = folders[fpos]
+            local rowY = drawTop + (fpos - fStart)
+            local isAllDir = (fd.id == "__ALL__")
+            local rowBg = isAllDir and colors.lightGray or colors.gray
+            fillRect(win, 1, rowY, w, 1, rowBg)
+            drawText(win, 1, rowY, isAllDir and ico("*", "◆") or ico(">", "▸"), isAllDir and colors.lime or colors.yellow, rowBg)
+            local cStr = string.format("(%d)", fd.count)
+            drawText(win, 3, rowY, getPadSubLabel(fd.id), isAllDir and colors.lime or colors.white, rowBg, w - #cStr - 3)
+            drawText(win, w - #cStr + 1, rowY, cStr, colors.cyan, rowBg)
+            table.insert(osState.buttons, { id = "f_sub_" .. fd.id, x1 = 1, y1 = rowY, x2 = w, y2 = rowY })
+        end
     elseif #filtered == 0 then
-        drawText(win, 2, listTop + 1, tr("No match", "无匹配配方"), colors.brown, colors.gray, w - 2)
+        if isFavView and not hasQ then
+            drawText(win, 2, drawTop + 1, tr("No favorites yet", "暂无收藏配方"), colors.brown, colors.gray, w - 2)
+            drawPill(win, "f_open_dirs", 2, drawTop + 3, math.min(w - 2, 16), tr(" Browse Mods ", " 打开模组目录 "), colors.blue, colors.white)
+        else
+            drawText(win, 2, drawTop + 1, tr("No match", "无匹配配方"), colors.brown, colors.gray, w - 2)
+        end
     else
-        local sPos = (fac.page - 1) * listRows + 1
-        local ePos = math.min(#filtered, sPos + listRows - 1)
+        totalPages = math.max(1, math.ceil(math.max(1, #filtered) / drawRows))
+        if fac.page > totalPages then fac.page = totalPages end
+        if fac.page < 1 then fac.page = 1 end
+        local sPos = (fac.page - 1) * drawRows + 1
+        local ePos = math.min(#filtered, sPos + drawRows - 1)
         for pos = sPos, ePos do
             local entry = filtered[pos]
             local rec = entry.rec
-            local rowY = listTop + (pos - sPos)
+            local rowY = drawTop + (pos - sPos)
             local isSel = (entry.idx == fac.selectedIdx)
             local isFav = (fac.favs[rec.name] == true)
             local rowBg = isSel and colors.blue or colors.gray
@@ -1098,16 +1374,55 @@ local function getPadVaultMods()
     return list
 end
 
+local function getPadVaultSubFolders()
+    local mf = osState.fac.vaultModFilter or "all"
+    local counts, total = {}, 0
+    for _, it in ipairs(osState.fac.vaultItems) do
+        local m = it.mod or (it.id and it.id:match("^([^:]+):")) or "other"
+        if (mf == "all") or (m == mf) then
+            local sc = it.subcat or "misc"
+            counts[sc] = (counts[sc] or 0) + 1
+            total = total + 1
+        end
+    end
+    local order = { "tech", "mat", "tools", "decor", "build", "food", "misc" }
+    local folders = {}
+    if total > 0 then table.insert(folders, { id = "__ALL__", count = total }) end
+    for _, sc in ipairs(order) do
+        if (counts[sc] or 0) > 0 then table.insert(folders, { id = sc, count = counts[sc] }) end
+    end
+    return folders
+end
+
 local function getFilteredPadVault()
     local q = osState.fac.vaultSearch:lower()
     local mf = osState.fac.vaultModFilter or "all"
+    local scf = osState.fac.vaultSubCat
     local out = {}
-    for _, it in ipairs(osState.fac.vaultItems) do
-        local m = it.mod or (it.id and it.id:match("^([^:]+):")) or "other"
-        local okMod = (mf == "all") or (m == mf)
-        local okQ = (q == "") or it.name:lower():find(q, 1, true) or it.id:lower():find(q, 1, true)
-        if okMod and okQ then
-            table.insert(out, it)
+    if mf == "__vrecent__" then
+        local byId = {}
+        for _, it in ipairs(osState.fac.vaultItems) do byId[it.id] = it end
+        for _, rid in ipairs(osState.fac.vaultRecent or {}) do
+            local it = byId[rid]
+            if it then
+                local okQ = (q == "") or it.name:lower():find(q, 1, true) or it.id:lower():find(q, 1, true)
+                if okQ then table.insert(out, it) end
+            end
+        end
+    else
+        for _, it in ipairs(osState.fac.vaultItems) do
+            local m = it.mod or (it.id and it.id:match("^([^:]+):")) or "other"
+            local okMod = (mf == "all")
+                or (mf == "__vfav__" and osState.fac.vaultFavs and osState.fac.vaultFavs[it.id] == true)
+                or (m == mf)
+            local okSub = true
+            if q == "" and (not osState.fac.vaultTopHogs) and scf and scf ~= "FOLDERS" and scf ~= "__ALL__" then
+                okSub = ((it.subcat or "misc") == scf)
+            end
+            local okQ = (q == "") or it.name:lower():find(q, 1, true) or it.id:lower():find(q, 1, true)
+            if okMod and okSub and okQ then
+                table.insert(out, it)
+            end
         end
     end
     if osState.fac.vaultTopHogs then
@@ -1198,10 +1513,10 @@ local function renderVaultApp(win, w, h)
         or (fac.vaultSearch .. (fac.vaultSearching and "_" or ""))
     drawPill(win, "v_search", 1, 3, sbW, sbTxt, sbBg, fac.vaultSearch == "" and colors.brown or colors.white)
     drawPill(win, "v_clear",  1 + sbW + 1, 3, 2, "X", colors.lightGray, colors.pink)
-    local mLbl = (fac.vaultModFilter == "all") and tr("Mod", "模") or fac.vaultModFilter:sub(1, 3)
-    drawPill(win, "v_mod_filter", 1 + sbW + 4, 3, 4, mLbl,
-        fac.vaultModFilter ~= "all" and colors.cyan or colors.gray,
-        fac.vaultModFilter ~= "all" and colors.black or colors.white)
+    local vDirAct = (fac.vaultDirLevel ~= "items") or (fac.vaultModFilter ~= "all") or (fac.vaultSubCat ~= nil)
+    drawPill(win, "v_open_dirs", 1 + sbW + 4, 3, 4, tr("Dir", "目录"),
+        vDirAct and colors.cyan or colors.gray,
+        vDirAct and colors.black or colors.white)
     drawPill(win, "v_top_hogs", 1 + sbW + 9, 3, w - (sbW + 9), tr("Top", "大户"),
         fac.vaultTopHogs and colors.orange or colors.gray,
         fac.vaultTopHogs and colors.black or colors.pink)
@@ -1221,21 +1536,88 @@ local function renderVaultApp(win, w, h)
 
     local listTop = 4
     local listRows = math.max(3, h - (selRec and 11 or 10))
-    local totalPages = math.max(1, math.ceil(math.max(1, #filtered) / listRows))
-    if fac.vaultPage > totalPages then fac.vaultPage = totalPages end
-    if fac.vaultPage < 1 then fac.vaultPage = 1 end
+    local vHasQ = (fac.vaultSearch ~= "")
+    local vdl = fac.vaultDirLevel or "items"
+    local vShowMods = fac.synced and (not vHasQ) and (not fac.vaultTopHogs) and (vdl == "mods")
+    local vShowSubs = fac.synced and (not vHasQ) and (not fac.vaultTopHogs) and (vdl == "subcats")
+    local drawTop = listTop
+    local drawRows = listRows
+    if fac.synced and (not vHasQ) and (not fac.vaultTopHogs) and (vdl == "mods" or vdl == "subcats" or (vdl == "items" and (fac.vaultModFilter ~= "all" or fac.vaultSubCat ~= nil))) then
+        fillRect(win, 1, drawTop, w, 1, colors.lightGray)
+        local backId = (vdl == "mods") and "v_dir_all_flat" or ((vdl == "subcats") and "v_open_dirs" or "v_sub_back")
+        local backLbl = (vdl == "mods") and tr("<All", "<全仓") or ((vdl == "subcats") and tr("<Mods", "<模组") or tr("<Dirs", "<分类"))
+        local bw = utf8Width(backLbl)
+        drawPill(win, backId, 1, drawTop, bw, backLbl, colors.blue, colors.white)
+        local mTxt = (fac.vaultModFilter == "__vfav__") and tr("*Pin", "★常用")
+            or ((fac.vaultModFilter == "__vrecent__") and tr("Recent", "最近")
+            or ((fac.vaultModFilter == "all") and tr("All", "全仓") or getPadModLabel(fac.vaultModFilter)))
+        local crumb = (vdl == "mods") and tr("Pick Mod", "选择模组") or ((vdl == "subcats") and mTxt or (mTxt .. ">" .. getPadSubLabel(fac.vaultSubCat or "__ALL__")))
+        drawText(win, bw + 2, drawTop, crumb, colors.yellow, colors.lightGray, w - bw - 1)
+        drawTop = drawTop + 1
+        drawRows = math.max(2, drawRows - 1)
+    end
 
-    fillRect(win, 1, listTop, w, listRows, colors.gray)
+    local totalPages = 1
+    fillRect(win, 1, drawTop, w, drawRows, colors.gray)
     if not fac.synced then
-        drawText(win, 2, listTop + 1, tr("Linking Host...", "等待连接主机..."), colors.orange, colors.gray, w - 2)
+        drawText(win, 2, drawTop + 1, tr("Linking Host...", "等待连接主机..."), colors.orange, colors.gray, w - 2)
+    elseif vShowMods then
+        local mFolders = getPadVaultModCounts()
+        totalPages = math.max(1, math.ceil(math.max(1, #mFolders) / drawRows))
+        if fac.vaultPage > totalPages then fac.vaultPage = totalPages end
+        if fac.vaultPage < 1 then fac.vaultPage = 1 end
+        local sP = (fac.vaultPage - 1) * drawRows + 1
+        local eP = math.min(#mFolders, sP + drawRows - 1)
+        for p = sP, eP do
+            local mf = mFolders[p]
+            local rowY = drawTop + (p - sP)
+            local isFavM = (mf.id == "__vfav__")
+            local isRecM = (mf.id == "__vrecent__")
+            local isAllM = (mf.id == "all")
+            local rowBg = (isFavM or isRecM or isAllM) and colors.lightGray or colors.gray
+            fillRect(win, 1, rowY, w, 1, rowBg)
+            local icoCh = isFavM and ico("*", "★") or (isRecM and ico("@", "↺") or (isAllM and ico("*", "◆") or ico(">", "▸")))
+            local icoCol = isFavM and colors.yellow or (isRecM and colors.purple or (isAllM and colors.lime or colors.yellow))
+            drawText(win, 1, rowY, icoCh, icoCol, rowBg)
+            local cStr = string.format("(%d)", mf.count)
+            local mName = isFavM and tr("Pinned Items", "★常用物品")
+                or (isRecM and tr("Recent Pickups", "最近取过")
+                or (isAllM and tr("All Items", "全仓物品") or getPadModLabel(mf.id)))
+            local nameCol = isFavM and colors.yellow or (isRecM and colors.purple or (isAllM and colors.lime or colors.white))
+            drawText(win, 3, rowY, mName, nameCol, rowBg, w - #cStr - 3)
+            drawText(win, w - #cStr + 1, rowY, cStr, colors.cyan, rowBg)
+            table.insert(osState.buttons, { id = "v_pick_mod_" .. mf.id, x1 = 1, y1 = rowY, x2 = w, y2 = rowY })
+        end
+    elseif vShowSubs then
+        local folders = getPadVaultSubFolders()
+        totalPages = math.max(1, math.ceil(math.max(1, #folders) / drawRows))
+        if fac.vaultPage > totalPages then fac.vaultPage = totalPages end
+        if fac.vaultPage < 1 then fac.vaultPage = 1 end
+        local fStart = (fac.vaultPage - 1) * drawRows + 1
+        local fEnd = math.min(#folders, fStart + drawRows - 1)
+        for fpos = fStart, fEnd do
+            local fd = folders[fpos]
+            local rowY = drawTop + (fpos - fStart)
+            local isAllDir = (fd.id == "__ALL__")
+            local rowBg = isAllDir and colors.lightGray or colors.gray
+            fillRect(win, 1, rowY, w, 1, rowBg)
+            drawText(win, 1, rowY, isAllDir and ico("*", "◆") or ico(">", "▸"), isAllDir and colors.lime or colors.yellow, rowBg)
+            local cStr = string.format("(%d)", fd.count)
+            drawText(win, 3, rowY, getPadSubLabel(fd.id), isAllDir and colors.lime or colors.white, rowBg, w - #cStr - 3)
+            drawText(win, w - #cStr + 1, rowY, cStr, colors.cyan, rowBg)
+            table.insert(osState.buttons, { id = "v_sub_" .. fd.id, x1 = 1, y1 = rowY, x2 = w, y2 = rowY })
+        end
     elseif #filtered == 0 then
-        drawText(win, 2, listTop + 1, tr("No matching items", "无匹配物品"), colors.brown, colors.gray, w - 2)
+        drawText(win, 2, drawTop + 1, tr("No matching items", "无匹配物品"), colors.brown, colors.gray, w - 2)
     else
-        local sIdx = (fac.vaultPage - 1) * listRows + 1
-        local eIdx = math.min(#filtered, sIdx + listRows - 1)
+        totalPages = math.max(1, math.ceil(math.max(1, #filtered) / drawRows))
+        if fac.vaultPage > totalPages then fac.vaultPage = totalPages end
+        if fac.vaultPage < 1 then fac.vaultPage = 1 end
+        local sIdx = (fac.vaultPage - 1) * drawRows + 1
+        local eIdx = math.min(#filtered, sIdx + drawRows - 1)
         for i = sIdx, eIdx do
             local it = filtered[i]
-            local rowY = listTop + (i - sIdx)
+            local rowY = drawTop + (i - sIdx)
             local isSel = (it.id == fac.vaultSelId)
             local rowBg = isSel and colors.blue or colors.gray
             fillRect(win, 1, rowY, w, 1, rowBg)
@@ -1244,9 +1626,13 @@ local function renderVaultApp(win, w, h)
                 and (tostring(it.slots or 1) .. tr("s", "格"))
                 or ("x" .. formatCountShort(it.count))
             local cW = utf8Width(cStr)
+            local isPin = (fac.vaultFavs and fac.vaultFavs[it.id] == true)
             local hasRec = (findPadRecipeForItem(it.id) ~= nil)
             local nx = 2
-            if hasRec then
+            if isPin then
+                drawText(win, nx, rowY, ico("*", "★"), colors.yellow, rowBg)
+                nx = nx + (CONFIG.ENABLE_CN_UI and 2 or 1)
+            elseif hasRec then
                 drawText(win, nx, rowY, ico("*", "◆"), colors.orange, rowBg)
                 nx = nx + (CONFIG.ENABLE_CN_UI and 2 or 1)
             end
@@ -1290,23 +1676,107 @@ local function renderVaultApp(win, w, h)
 
     local actY = h - 2
     local canTake = fac.synced and (selItem ~= nil) and fac.hasChest
-    drawPill(win, "v_pickup", 1, actY, half,
-        canTake and (ico(">", "▶") .. tr(" TAKE", " 取货")) or (fac.hasChest and tr("NO ITEM", "无物品") or tr("NO BOX", "无箱")),
+    local pinW = 3
+    local takeW = math.max(6, math.floor((w - pinW - 2) / 2))
+    local depW = math.max(5, w - takeW - pinW - 2)
+    local isSelPin = selItem and fac.vaultFavs and (fac.vaultFavs[selItem.id] == true)
+    drawPill(win, "v_pickup", 1, actY, takeW,
+        canTake and (ico(">", "▶") .. tr("TAKE", "取货")) or (fac.hasChest and tr("NONE", "无货") or tr("NOBOX", "无箱")),
         canTake and colors.lime or colors.red, canTake and colors.black or colors.white)
-    drawPill(win, "v_deposit", half + 2, actY, w - half - 1,
-        ico("<", "◀") .. tr(" DEPOSIT", " 存回"), colors.lightGray, colors.cyan)
+    drawPill(win, "v_toggle_vfav", 1 + takeW + 1, actY, pinW, isSelPin and ico("*", "★") or ico("*", "☆"),
+        isSelPin and colors.yellow or colors.lightGray, isSelPin and colors.black or colors.brown)
+    drawPill(win, "v_deposit", 1 + takeW + 1 + pinW + 1, actY, depW,
+        ico("<", "◀") .. tr("PUT", "存回"), colors.lightGray, colors.cyan)
 end
 
--- [11C. 应用 5：流体罐区液位监控 App]
+-- [11C. 应用 5：流体罐区 & 动力调速 App]
 local function renderFluidsApp(win, w, h)
     local fac = osState.fac
+    local kin = fac.kinetic or {}
+    local isKin = (fac.fluidSubTab == "kinetic")
     fillRect(win, 1, 2, w, 1, colors.blue)
-    drawText(win, 2, 2, ico("~ ", "◈ ") .. tr("FLUIDS", "流体罐区"), colors.cyan, colors.blue, w - 10)
-    drawText(win, w - 9, 2, string.format("%s:%d", tr("T", "罐"), fac.tanks), colors.white, colors.blue)
+    drawPill(win, "fl_tab_fld", 2,  2, 8, tr("Fluids", "流体罐"), (not isKin) and colors.cyan or colors.lightGray, (not isKin) and colors.black or colors.white)
+    local kinBg = isKin and (kin.over and colors.red or colors.orange) or (kin.over and colors.red or colors.lightGray)
+    local kinFg = (kinBg == colors.orange) and colors.black or colors.white
+    drawPill(win, "fl_tab_kin", 11, 2, 8, kin.over and tr("SU!", "过载!") or tr("Kinetic", "动力调速"), kinBg, kinFg)
     drawPill(win, "v_sync", w - 3, 2, 4, ico("R", "↻"), colors.lightGray, colors.white)
 
     local padX, topY, cardW, cardH = 2, 4, w - 2, h - 6
     fillRect(win, padX, topY, cardW, cardH, colors.gray)
+
+    if isKin then
+        local kPct = math.min(100, kin.maxPct or 0)
+        local kCol = (kin.over or kPct >= 85) and colors.red or ((kPct >= 70) and colors.orange or colors.lime)
+        local suStr = kin.over and tr("SU:OVER!", "应力:过载") or string.format("SU:%d%%", kPct)
+        local izOn = (kin.idleZero == true)
+        local izLbl = izOn and tr("I0:ON", "待机0:开") or tr("I0:OF", "待机0:关")
+        local izW = utf8Width(izLbl) + 2
+        drawText(win, padX + 1, topY, suStr, kCol, colors.gray, math.max(6, cardW - izW - 2))
+        if #(kin.ctrlList or {}) > 0 then
+            drawPill(win, "pad_toggle_idle0", padX + cardW - izW, topY, izW, izLbl,
+                izOn and colors.lime or colors.lightGray, izOn and colors.black or colors.white)
+        end
+        local bw = math.max(6, cardW - 2)
+        fillRect(win, padX + 1, topY + 1, bw, 1, colors.black)
+        local fw = math.floor((kPct / 100) * bw + 0.4)
+        if (kin.totalStress or 0) > 0 and fw == 0 then fw = 1 end
+        if fw > 0 then fillRect(win, padX + 1, topY + 1, math.min(bw, fw), 1, kCol) end
+
+        local ctrls = kin.ctrlList or {}
+        if #ctrls == 0 then
+            drawText(win, padX + 1, topY + 3, fac.synced and tr("No Speed Controllers", "未检测到转速控制器") or tr("Linking Host...", "正在连接主机..."),
+                colors.brown, colors.gray, cardW - 2)
+            local rowY = topY + 5
+            for _, g in ipairs(kin.speedList or {}) do
+                if rowY <= topY + cardH - 1 then
+                    local isRev = (g.raw or 0) < 0
+                    local rStr = isRev and (tostring(g.raw) .. "RPM") or (tostring(g.rpm or 0) .. "RPM")
+                    drawText(win, padX + 1, rowY, g.label or "Speed", colors.yellow, colors.gray, cardW - 10)
+                    drawText(win, padX + cardW - #rStr - 1, rowY, rStr, isRev and colors.orange or colors.cyan, colors.gray)
+                    rowY = rowY + 1
+                end
+            end
+            return
+        end
+
+        local perPage = math.max(1, math.floor((cardH - 3) / 3))
+        local totalPages = math.max(1, math.ceil(#ctrls / perPage))
+        if (fac.kinPage or 1) > totalPages then fac.kinPage = totalPages end
+        if (fac.kinPage or 1) < 1 then fac.kinPage = 1 end
+        local sIdx = ((fac.kinPage or 1) - 1) * perPage + 1
+        local eIdx = math.min(#ctrls, sIdx + perPage - 1)
+        for ci = sIdx, eIdx do
+            local c = ctrls[ci]
+            local ry = topY + 3 + (ci - sIdx) * 3
+            local tgt = c.target or 0
+            local rpmStr = (tgt > 0) and ("+" .. tostring(tgt)) or tostring(tgt)
+            local rpmCol = (tgt < 0) and colors.orange or ((tgt > 0) and colors.lime or colors.lightGray)
+            local invBg = (tgt < 0) and colors.orange or colors.purple
+            local invFg = (tgt < 0) and colors.black or colors.white
+            -- 第 1 行：名称 | 当前带符号转速 | [0] 停机
+            drawText(win, padX + 1, ry, c.label or ("Ctrl #" .. tostring(c.idx or ci)), colors.cyan, colors.gray, math.max(6, cardW - 11))
+            drawText(win, padX + cardW - 9, ry, string.format("%4s", rpmStr), rpmCol, colors.gray, 5)
+            drawPill(win, "pad_sc_stp_" .. tostring(c.idx or ci), padX + cardW - 4, ry, 3, "0",
+                (tgt == 0) and colors.lightGray or colors.red, (tgt == 0) and colors.black or colors.white)
+            -- 第 2 行：[-64] [-16] [反转] [+16] [+64]
+            if ry + 1 <= topY + cardH - 1 then
+                local bx = padX
+                drawPill(win, "pad_sc_m64_" .. tostring(c.idx or ci), bx,      ry + 1, 4, "-64", colors.blue, colors.white)
+                drawPill(win, "pad_sc_m16_" .. tostring(c.idx or ci), bx + 5,  ry + 1, 4, "-16", colors.lightBlue, colors.black)
+                drawPill(win, "pad_sc_inv_" .. tostring(c.idx or ci), bx + 10, ry + 1, 4, tr("REV", "反转"), invBg, invFg)
+                drawPill(win, "pad_sc_p16_" .. tostring(c.idx or ci), bx + 15, ry + 1, 4, "+16", colors.lime, colors.black)
+                drawPill(win, "pad_sc_p64_" .. tostring(c.idx or ci), bx + 20, ry + 1, 4, "+64", colors.green, colors.white)
+            end
+        end
+
+        if totalPages > 1 then
+            drawPill(win, "kin_prev", 2,     h - 2, 4, "\17", colors.blue, colors.white)
+            local pStr = string.format("%d/%d", fac.kinPage or 1, totalPages)
+            drawText(win, math.floor((w - #pStr) / 2) + 1, h - 2, pStr, colors.brown, colors.black)
+            drawPill(win, "kin_next", w - 4, h - 2, 4, "\16", colors.blue, colors.white)
+        end
+        return
+    end
 
     if #fac.fluidList == 0 then
         drawText(win, padX + 1, topY + 2, fac.synced and tr("No fluid in tanks", "暂无含液体的储罐") or tr("Linking Host...", "正在连接主机..."),
@@ -1638,6 +2108,31 @@ local function handleButton(id)
     elseif id == "f_sub_list" then fac.subTab = "list"
     elseif id == "f_sub_live" then fac.subTab = "live"
     elseif id:sub(1, 6) == "f_cat_" then fac.category = id:sub(7) fac.page = 1 fac.searching = false
+    elseif id == "f_dir_fav" then
+        fac.modFilter = "fav"
+        fac.subCat = nil
+        fac.dirLevel = "fav"
+        fac.page = 1
+        fac.searching = false
+    elseif id == "f_open_dirs" then
+        fac.dirLevel = "mods"
+        fac.subCat = nil
+        fac.page = 1
+        fac.searching = false
+    elseif id:sub(1, 11) == "f_pick_mod_" then
+        fac.modFilter = id:sub(12)
+        fac.subCat = nil
+        fac.dirLevel = "subcats"
+        fac.page = 1
+        fac.searching = false
+    elseif id == "f_dir_back_subs" then
+        fac.subCat = nil
+        fac.dirLevel = "subcats"
+        fac.page = 1
+    elseif id:sub(1, 6) == "f_sub_" then
+        fac.subCat = id:sub(7)
+        fac.dirLevel = "items"
+        fac.page = 1
     elseif id:sub(1, 6) == "f_sel_" then fac.selectedIdx = tonumber(id:sub(7)) or 1 fac.searching = false
     elseif id == "f_focus_search" then fac.searching = not fac.searching
     elseif id == "f_clear_search" then fac.search = "" fac.searching = false fac.page = 1
@@ -1722,13 +2217,36 @@ local function handleButton(id)
     elseif id == "v_sub_toggle" then
         fac.vaultSubView = (fac.vaultSubView == "items") and "kits" or "items"
         fac.vaultSearching = false
-    elseif id == "v_mod_filter" then
-        local mods = getPadVaultMods()
-        local cur = 1
-        for idx, m in ipairs(mods) do if m == fac.vaultModFilter then cur = idx break end end
-        fac.vaultModFilter = mods[(cur % #mods) + 1] or "all"
+    elseif id == "v_open_dirs" then
+        fac.vaultDirLevel = "mods"
         fac.vaultPage = 1
-        setToast(tr("Mod: ", "模组筛选: ") .. fac.vaultModFilter)
+        fac.vaultSearching = false
+    elseif id == "v_dir_all_flat" then
+        fac.vaultModFilter = "all"
+        fac.vaultSubCat = nil
+        fac.vaultDirLevel = "items"
+        fac.vaultPage = 1
+    elseif id:sub(1, 11) == "v_pick_mod_" then
+        local chosen = id:sub(12)
+        fac.vaultModFilter = chosen
+        fac.vaultSubCat = nil
+        fac.vaultDirLevel = (chosen == "__vfav__" or chosen == "__vrecent__") and "items" or "subcats"
+        fac.vaultPage = 1
+    elseif id == "v_toggle_vfav" then
+        if fac.vaultSelId then
+            fac.vaultFavs = fac.vaultFavs or {}
+            fac.vaultFavs[fac.vaultSelId] = (not fac.vaultFavs[fac.vaultSelId]) and true or nil
+            sendFactoryCmd("vault_toggle_vfav", { itemId = fac.vaultSelId })
+            setToast(fac.vaultFavs[fac.vaultSelId] and tr("Pinned!", "已加入 ★常用") or tr("Unpinned", "已移出 ★常用"))
+        end
+    elseif id == "v_sub_back" then
+        fac.vaultSubCat = nil
+        fac.vaultDirLevel = "subcats"
+        fac.vaultPage = 1
+    elseif id:sub(1, 6) == "v_sub_" then
+        fac.vaultSubCat = id:sub(7)
+        fac.vaultDirLevel = "items"
+        fac.vaultPage = 1
     elseif id == "v_top_hogs" then
         fac.vaultTopHogs = not fac.vaultTopHogs
         fac.vaultPage = 1
@@ -1749,6 +2267,55 @@ local function handleButton(id)
     elseif id == "v_defrag" then
         sendFactoryCmd("vault_defrag")
         setToast(tr("Defragging vaults...", "正在远程一键理仓..."))
+    elseif id == "open_kinetic" then
+        osState.app = "fluids"
+        fac.fluidSubTab = "kinetic"
+        sendFactoryCmd("vault_sync")
+    elseif id == "fl_tab_fld" then
+        fac.fluidSubTab = "fluids"
+    elseif id == "fl_tab_kin" then
+        fac.fluidSubTab = "kinetic"
+        sendFactoryCmd("vault_sync")
+    elseif id == "kin_prev" then
+        fac.kinPage = math.max(1, (fac.kinPage or 1) - 1)
+    elseif id == "kin_next" then
+        fac.kinPage = (fac.kinPage or 1) + 1
+    elseif id == "pad_toggle_idle0" then
+        if fac.kinetic then fac.kinetic.idleZero = not fac.kinetic.idleZero end
+        sendFactoryCmd("toggle_idle_zero")
+        setToast((fac.kinetic and fac.kinetic.idleZero) and tr("Idle 0 RPM: ON", "待机 0 速: 已开") or tr("Idle 0 RPM: OFF", "待机 0 速: 已关"))
+    elseif id:sub(1, 7) == "pad_sc_" then
+        local act, idxStr = id:match("^pad_sc_([a-z0-9]+)_(%d+)$")
+        local idx = tonumber(idxStr)
+        if act and idx then
+            local mode, delta = nil, nil
+            if act == "m64" then mode, delta = "step", -64
+            elseif act == "m16" then mode, delta = "step", -16
+            elseif act == "p16" then mode, delta = "step", 16
+            elseif act == "p64" then mode, delta = "step", 64
+            elseif act == "inv" then mode = "invert"
+            elseif act == "stp" then mode = "stop" end
+            if mode then
+                -- 本地乐观更新，按键手感即刻响应
+                local ctrls = (fac.kinetic and fac.kinetic.ctrlList) or {}
+                for _, c in ipairs(ctrls) do
+                    if (c.idx or 0) == idx then
+                        local cur = c.target or 0
+                        if mode == "step" then
+                            c.target = math.max(-256, math.min(256, cur + delta))
+                        elseif mode == "invert" and cur ~= 0 then
+                            c.target = -cur
+                        elseif mode == "stop" then
+                            c.target = 0
+                        end
+                        local sTxt = (c.target > 0) and ("+" .. tostring(c.target)) or tostring(c.target)
+                        setToast((c.label or ("#" .. idx)) .. " -> " .. sTxt .. " RPM")
+                        break
+                    end
+                end
+                sendFactoryCmd("speed_ctrl", { idx = idx, mode = mode, delta = delta })
+            end
+        end
     elseif id == "v_craft_now" then
         if fac.vaultSelId then
             local rIdx, rec = findPadRecipeForItem(fac.vaultSelId)
@@ -1818,6 +2385,9 @@ local function handleModemPacket(ch, msg)
     if ch == CONFIG.FACTORY_CHANNEL and msg.kind == "factory_state" then
         local fac = osState.fac
         fac.synced        = true
+        if type(msg.modLabels) == "table" then fac.modLabels = msg.modLabels end
+        if type(msg.vaultFavs) == "table" then fac.vaultFavs = msg.vaultFavs end
+        if type(msg.vaultRecent) == "table" then fac.vaultRecent = msg.vaultRecent end
         fac.hostMode      = msg.hostMode or "menu"
         fac.outputDest    = msg.outputDest or fac.outputDest
         fac.hasChest      = msg.hasChest == true

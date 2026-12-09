@@ -52,6 +52,8 @@ return {
         nethersdelight              = "下界乐事",
         ends_delight                = "末地乐事",
         croptopia                   = "农作物语",
+        Kaleidoscope_Tavern         = "森罗酒馆",
+        Kaleidoscope_Dimensions_Wine= "次元酒馆",
 
         -- [仓储与物流]
         sophisticatedstorage        = "精妙存储",
