@@ -5,7 +5,7 @@
 -- ============================================================
 
 -- 如需强制指定启动程序（如 "code_artifact.lua" / "factory_pad.lua" / "cc.lua"），填在下面引号里；留空则自动识别
-local FORCE_PROGRAM = "code_artifact.lua"
+local FORCE_PROGRAM = ""
 local BOOT_DELAY_SEC = 1.0     -- 开机等待网线外设和大屏全部就绪（秒）
 local CRASH_RETRY_SEC = 5      -- 异常崩溃后自动重启倒计时（秒）
 
