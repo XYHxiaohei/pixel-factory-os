@@ -1,0 +1,37 @@
+-- ============================================================
+-- 独立模组汉化包 (offroad) · 共 31 条
+-- 用法：直接放入 CC 电脑的 /dicts/ 文件夹，在大屏点「刷新」自动加载！
+-- ============================================================
+return {
+    ["offroad:borehead_bearing"]    = "镗头轴承",
+    ["offroad:rockcutting_wheel"]   = "铣岩轮",
+    ["offroad:wheel_mount"]         = "车轮悬架",
+    ["entity.offroad.borehead_contraption_entity"] = "镗头结构",
+    ["offroad:large_tire"]          = "大型车轮",
+    ["offroad:monstrous_tire"]      = "巨型车轮",
+    ["offroad:small_tire"]          = "小型车轮",
+    ["offroad:tire"]                = "车轮",
+    ["offroad.exceptions.borehead_bearing.insuffecient_inventory_blocks"] = "相接的结构缺少_容器_方块。",
+    ["offroad.exceptions.borehead_bearing.insuffecient_rockcutting_wheels"] = "相接的结构缺少_铣岩轮_：\n至少需要 _1_ 个铣岩轮。",
+    ["offroad.exceptions.borehead_bearing.too_many_items"] = "该结构无法挖掘方块。",
+    ["offroad.exceptions.borehead_bearing.too_many_items_description"] = "结构中的_容器空间不足_。_移除_多余的物品以继续挖掘。",
+    ["offroad.ponder.borehead_bearing_efficiency.header"] = "镗头轴承的效率",
+    ["offroad.ponder.borehead_bearing_efficiency.text_1"] = "镗头轴承尝试破坏的方块越多，运作得就越慢",
+    ["offroad.ponder.borehead_bearing_efficiency.text_2"] = "使用多个镗头轴承可抵消这种影响",
+    ["offroad.ponder.borehead_bearing_excavating.header"] = "使用铣岩轮挖掘",
+    ["offroad.ponder.borehead_bearing_excavating.text_1"] = "铣岩轮和一般的动力钻头不同，它能破坏一定范围内的所有方块",
+    ["offroad.ponder.borehead_bearing_intro.header"] = "使用镗头轴承和铣岩轮",
+    ["offroad.ponder.borehead_bearing_intro.text_1"] = "镗头轴承会黏着其正面上的方块",
+    ["offroad.ponder.borehead_bearing_intro.text_2"] = "如果有容器和铣岩轮，它可以被当作钻头使用",
+    ["offroad.ponder.borehead_bearing_intro.text_3"] = "无需强力胶，铣岩轮会自动黏附彼此，也会黏附到其他方块上",
+    ["offroad.ponder.borehead_bearing_intro.text_4"] = "镗头轴承输出的旋转方向与输入源相反……",
+    ["offroad.ponder.borehead_bearing_intro.text_5"] = "……且自身转速为输入转速的 0.25 倍",
+    ["offroad.ponder.borehead_bearing_intro.text_6"] = "采掘速度取决于通入的旋转速度……",
+    ["offroad.ponder.borehead_bearing_intro.text_7"] = "……而掉落物则会被自动收集到结构中的容器中",
+    ["offroad.ponder.borehead_bearing_intro.text_8"] = "若容器已满，它便无法再挖掘方块",
+    ["offroad.ponder.borehead_bearing_intro.text_9"] = "可以从镗头轴承处提取物品以继续挖掘",
+    ["offroad.scroll_option.suspension_strength"] = "减震强度",
+    ["offroad.scroll_option.suspension_strength_label"] = "强度",
+    ["offroad.simulated_section.offroad"] = "越野",
+    ["offroad.tooltip.borehead_bearing_stress"] = "铣岩轮数",
+}
