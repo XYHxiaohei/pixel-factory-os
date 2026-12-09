@@ -42,7 +42,16 @@ local CONFIG = {
     DJ_PREFIX_EN       = "Now playing, ",
     DJ_INTRO_WAIT      = 1.4,
 
-    -- 在线 .dfpwm 直链歌单（不占本地硬盘，按格式添加即可）
+    -- [云端歌单自动同步] 填你的 music_list.lua 直链（GitHub/Gitee 纯文本，仅几百字节！）
+    -- 每次开机或点击「刷新/Scan」都会自动拉取最新歌单，音频走直链流式播放，0 字节不占电脑硬盘！
+    -- [Hugging Face 存储桶自动扫歌] 填 "用户名/桶名"（需公开 Public）
+    -- 开机或点「刷新/Scan」自动拉取桶里全部 .dfpwm 歌曲，彻底免写歌单、0 字节不占硬盘！
+    HF_BUCKET          = "YXHxaio/box",
+
+    PLAYLIST_URL       = "",
+    PLAYLIST_FILE      = "/music_list.lua",
+
+    -- 在线 .dfpwm 直链歌单（也可直接写在独立文件 music_list.lua 里）
     ONLINE_SONGS = {
         -- { name = "My Online Song", url = "https://example.com/song.dfpwm" },
     }
@@ -418,6 +427,94 @@ local function loadSongs()
                     name = displayName,
                     path = fs.combine(CONFIG.MUSIC_DIR, fname)
                 })
+            end
+        end
+    end
+
+    -- 自动拉取 Hugging Face Storage Bucket 里的全部 .dfpwm 歌曲（支持中文/空格文件名自动编码）
+    local function urlEncodePath(p)
+        return (tostring(p or ""):gsub("([^%w%-_%.~/])", function(c)
+            return string.format("%%%02X", c:byte())
+        end))
+    end
+
+    if CONFIG.HF_BUCKET and CONFIG.HF_BUCKET ~= "" then
+        local bucketSongs = nil
+        if http and http.get and textutils and textutils.unserialiseJSON then
+            local apiBase = "https://huggingface.co/api/buckets/" .. CONFIG.HF_BUCKET .. "/tree"
+            local okB, res = pcall(http.get, apiBase .. "?recursive=true")
+            if (not okB) or (not res) then
+                okB, res = pcall(http.get, apiBase)
+            end
+            if okB and res then
+                local body = res.readAll()
+                res.close()
+                local okJ, parsed = pcall(textutils.unserialiseJSON, body)
+                if okJ and type(parsed) == "table" then
+                    bucketSongs = {}
+                    for _, entry in ipairs(parsed) do
+                        local p = type(entry) == "table" and (entry.path or entry.name) or nil
+                        if type(p) == "string" and p:lower():sub(-6) == ".dfpwm" then
+                            local disp = p:match("([^/]+)$") or p
+                            disp = disp:sub(1, -7)
+                            table.insert(bucketSongs, {
+                                name = disp,
+                                url  = "https://huggingface.co/buckets/" .. CONFIG.HF_BUCKET .. "/resolve/" .. urlEncodePath(p)
+                            })
+                        end
+                    end
+                    table.sort(bucketSongs, function(a, b) return a.name:lower() < b.name:lower() end)
+                    if #bucketSongs > 0 and textutils.serialise then
+                        local cf = fs.open("/hf_cache.cfg", "wb")
+                        if cf then cf.write(textutils.serialise(bucketSongs)) cf.close() end
+                    end
+                end
+            end
+        end
+        if not bucketSongs and fs.exists("/hf_cache.cfg") and textutils and textutils.unserialise then
+            local cf = fs.open("/hf_cache.cfg", "rb")
+            if cf then
+                local raw = cf.readAll()
+                cf.close()
+                local okC, cached = pcall(textutils.unserialise, raw)
+                if okC and type(cached) == "table" then bucketSongs = cached end
+            end
+        end
+        if bucketSongs then
+            for _, item in ipairs(bucketSongs) do
+                table.insert(state.songs, { kind = "url", name = item.name, url = item.url })
+            end
+        end
+    end
+
+    -- 自动拉取云端纯文本歌单 (music_list.lua)，并缓存到本地
+    if CONFIG.PLAYLIST_URL and CONFIG.PLAYLIST_URL ~= "" and http and http.get then
+        local okH, res = pcall(http.get, CONFIG.PLAYLIST_URL)
+        if okH and res then
+            local body = res.readAll()
+            res.close()
+            if body and #body > 4 then
+                local f = fs.open(CONFIG.PLAYLIST_FILE or "/music_list.lua", "wb")
+                if f then f.write(body) f.close() end
+            end
+        end
+    end
+
+    local plPath = CONFIG.PLAYLIST_FILE or "/music_list.lua"
+    if fs.exists(plPath) then
+        local fn = loadfile(plPath, "t", {})
+        if fn then
+            local okP, list = pcall(fn)
+            if okP and type(list) == "table" then
+                for _, item in ipairs(list) do
+                    if type(item) == "table" and item.name and item.url and item.url ~= "" then
+                        table.insert(state.songs, {
+                            kind = "url",
+                            name = item.name,
+                            url  = item.url
+                        })
+                    end
+                end
             end
         end
     end
