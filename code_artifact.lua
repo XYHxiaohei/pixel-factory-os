@@ -19,7 +19,9 @@ local CONFIG = {
     -- 外部文件与本地持久化存档
     CONFIG_FILE         = "factory_config.lua",
     DICT_FILE           = "factory_dict.lua",
+    DICT_DIR            = "dicts", -- 模组独立汉化包文件夹（把模组 .lua 放进 /dicts/ 自动扫描合并）
     RECIPE_FILE         = "factory_recipes.lua",
+    RECIPE_DIR          = "recipes", -- 模组独立配方文件夹（把模组 .lua 放进 /recipes/ 自动扫描合并）
     AUTO_SAVE_FILE      = "/factory_auto.cfg",
     FAVS_SAVE_FILE      = "/factory_favs.cfg",
     KITS_SAVE_FILE      = "/factory_kits.cfg",
@@ -115,26 +117,146 @@ end
 FN.loadExternalConfig()
 
 function FN.loadExternalDict()
+    local newCN, newItem, newFluid = {}, {}, {}
+
+    local function mergeDictTable(res)
+        if type(res) ~= "table" then return end
+        local isStructured = (type(res.ITEM_CN) == "table")
+            or (type(res.CN_NAMES) == "table")
+            or (type(res.FLUID_CN) == "table")
+        if isStructured then
+            if type(res.CN_NAMES) == "table" then
+                for k, v in pairs(res.CN_NAMES) do newCN[k] = v end
+            end
+            if type(res.ITEM_CN) == "table" then
+                for k, v in pairs(res.ITEM_CN) do newItem[k] = v end
+            end
+            if type(res.FLUID_CN) == "table" then
+                for k, v in pairs(res.FLUID_CN) do newFluid[k] = v end
+            end
+        else
+            -- 兼容扁平表格式（如网页 JAR 提取器直接导出的 /dicts/<mod>.lua）
+            for k, v in pairs(res) do
+                if type(k) == "string" and type(v) == "string" then
+                    local fk, fmod, fname = k:match("^(fluid_type)%.([^.]+)%.(.+)$")
+                    if not fk then fk, fmod, fname = k:match("^(fluid)%.([^.]+)%.(.+)$") end
+                    if fk and fmod and fname then
+                        local fid = fmod .. ":" .. fname
+                        newFluid[fid] = v
+                        newItem[fid] = v
+                    else
+                        local ik, imod, iname = k:match("^(item)%.([^.]+)%.(.+)$")
+                        if not ik then ik, imod, iname = k:match("^(block)%.([^.]+)%.(.+)$") end
+                        if ik and imod and iname then
+                            newItem[imod .. ":" .. iname] = v
+                        elseif k:find(":", 1, true) then
+                            newItem[k] = v
+                        else
+                            newCN[k] = v
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 1. 加载主词典 factory_dict.lua
+    local baseOk, baseErr = false, nil
     local p = FN.resolveConfigPath(CONFIG.DICT_FILE or "factory_dict.lua")
-    if not p then return false, "Dict file not found" end
-    local ok, res = pcall(dofile, p)
-    if ok and type(res) == "table" then
-        CN_NAMES = res.CN_NAMES or {}
-        ITEM_CN  = res.ITEM_CN  or {}
-        FLUID_CN = res.FLUID_CN or {}
+    if p then
+        local ok, res = pcall(dofile, p)
+        if ok and type(res) == "table" then
+            mergeDictTable(res)
+            baseOk = true
+        else
+            baseErr = tostring(res)
+        end
+    else
+        baseErr = "Dict file not found"
+    end
+
+    -- 2. 自动扫描模组汉化包文件夹 /dicts/*.lua（不存在时自动创建空目录）
+    local dirName = CONFIG.DICT_DIR or "dicts"
+    local dictDir = FN.resolveConfigPath(dirName)
+    if not dictDir then
+        local selfDir = fs.getDir(shell and shell.getRunningProgram() or "")
+        local targetDir = (selfDir ~= "") and fs.combine(selfDir, dirName) or ("/" .. dirName)
+        pcall(fs.makeDir, targetDir)
+        if fs.exists(targetDir) and fs.isDir(targetDir) then
+            dictDir = targetDir
+        end
+    end
+
+    local packCount = 0
+    if dictDir and fs.isDir(dictDir) then
+        local files = fs.list(dictDir)
+        table.sort(files)
+        for _, fn in ipairs(files) do
+            if fn:sub(-4):lower() == ".lua" then
+                local full = fs.combine(dictDir, fn)
+                if not fs.isDir(full) then
+                    local ok2, res2 = pcall(dofile, full)
+                    if ok2 and type(res2) == "table" then
+                        mergeDictTable(res2)
+                        packCount = packCount + 1
+                    end
+                end
+            end
+        end
+    end
+
+    if baseOk or packCount > 0 then
+        CN_NAMES = newCN
+        ITEM_CN  = newItem
+        FLUID_CN = newFluid
         return true, nil
     end
-    return false, tostring(res)
+    return false, baseErr
 end
 
 function FN.loadExternalRecipes(M)
+    local loadedAny = false
+    -- 1. 加载主配方表 factory_recipes.lua
     local p = FN.resolveConfigPath(CONFIG.RECIPE_FILE or "factory_recipes.lua")
-    if not p then
-        error("Recipe file not found: " .. tostring(CONFIG.RECIPE_FILE))
+    if p then
+        local regFn = dofile(p)
+        if type(regFn) == "function" then
+            regFn(M)
+            loadedAny = true
+        end
     end
-    local regFn = dofile(p)
-    if type(regFn) == "function" then
-        regFn(M)
+
+    -- 2. 自动扫描模组配方文件夹 /recipes/*.lua（不存在时自动创建空目录；按文件名排序，后者可覆盖同名配方）
+    local dirName = CONFIG.RECIPE_DIR or "recipes"
+    local recDir = FN.resolveConfigPath(dirName)
+    if not recDir then
+        local selfDir = fs.getDir(shell and shell.getRunningProgram() or "")
+        local targetDir = (selfDir ~= "") and fs.combine(selfDir, dirName) or ("/" .. dirName)
+        pcall(fs.makeDir, targetDir)
+        if fs.exists(targetDir) and fs.isDir(targetDir) then
+            recDir = targetDir
+        end
+    end
+
+    if recDir and fs.isDir(recDir) then
+        local files = fs.list(recDir)
+        table.sort(files)
+        for _, fn in ipairs(files) do
+            if fn:sub(-4):lower() == ".lua" then
+                local full = fs.combine(recDir, fn)
+                if not fs.isDir(full) then
+                    local ok, regFn = pcall(dofile, full)
+                    if ok and type(regFn) == "function" then
+                        local okRun = pcall(regFn, M)
+                        if okRun then loadedAny = true end
+                    end
+                end
+            end
+        end
+    end
+
+    if not loadedAny then
+        error("Recipe file not found: " .. tostring(CONFIG.RECIPE_FILE))
     end
 end
 
@@ -161,9 +283,14 @@ local function ico(ascii, uni)
 end
 
 local function recLabel(recOrName)
-    local name = (type(recOrName) == "table") and recOrName.name or recOrName
+    local isTbl = (type(recOrName) == "table")
+    local name = isTbl and recOrName.name or recOrName
     if CONFIG.ENABLE_CN_UI then
-        return CN_NAMES[name] or name or "-"
+        local cn = CN_NAMES[name]
+        if not cn and isTbl and recOrName.output then
+            cn = ITEM_CN[recOrName.output]
+        end
+        return cn or name or "-"
     end
     return name or "-"
 end
@@ -228,6 +355,19 @@ local RECIPE_BY_NAME = {}
 
 local function addRecipe(rec)
     rec.outCount = rec.outCount or 1
+    local prev = RECIPE_BY_NAME[rec.name]
+    if prev then
+        -- 同名配方（如 /recipes/z_override.lua 魔改包）原地覆盖，避免列表重复
+        for i, r in ipairs(RECIPES) do
+            if r == prev then RECIPES[i] = rec; break end
+        end
+        if RECIPE_BY_OUTPUT[prev.output] == prev then
+            RECIPE_BY_OUTPUT[prev.output] = nil
+        end
+        RECIPE_BY_OUTPUT[rec.output] = rec
+        RECIPE_BY_NAME[rec.name] = rec
+        return
+    end
     table.insert(RECIPES, rec)
     if not RECIPE_BY_OUTPUT[rec.output] then
         RECIPE_BY_OUTPUT[rec.output] = rec
@@ -755,10 +895,12 @@ local uiState = {
     mode          = "menu",    -- "menu" | "cart" | "auto" | "run"
     prevMode      = "menu",
     themeIdx      = 2,
-    category      = "all",
-    menuSearch    = "",
-    menuSearching = false,
-    favRecipes    = {},        -- { [recipeName] = true }
+    category        = "all",
+    recipeModFilter = "fav",   -- "fav"(默认仅显示收藏) | "all"(全部) | "<modid>"(按模组归类)
+    recipeSubCat    = nil,     -- 二级菜单子分类（nil = 显示文件夹目录，"__ALL__" = 展开全部，其余为子分类 ID）
+    menuSearch      = "",
+    menuSearching   = false,
+    favRecipes      = {},      -- { [recipeName] = true }
     page          = 1,
     cartPage      = 1,
     autoPage      = 1,
@@ -767,6 +909,7 @@ local uiState = {
     vaultSearching = false,
     vaultSort     = "count",   -- "count" | "slots" | "name"
     vaultModFilter = "all",    -- "all" | "create" | "minecraft" | ...
+    vaultSubCat    = nil,      -- 仓库二级菜单（nil=平铺，"FOLDERS"=选子分类，"__ALL__"/子分类ID=展开）
     vaultMods     = { "all" },
     vaultTopHogs  = false,     -- true = 仅显示最占格子的前 10 种物品
     vaultPage     = 1,
@@ -1320,11 +1463,12 @@ function FN.refreshVaultIndex()
         local modNs = id:match("^([^:]+):") or "other"
         modCounts[modNs] = (modCounts[modNs] or 0) + 1
         table.insert(arr, {
-            id    = id,
-            name  = FN.itemDisplayName(id),
-            count = cnt,
-            slots = slotsMap[id] or 1,
-            mod   = modNs
+            id     = id,
+            name   = FN.itemDisplayName(id),
+            count  = cnt,
+            slots  = slotsMap[id] or 1,
+            mod    = modNs,
+            subcat = FN.getRecipeSubCat({ output = id })
         })
     end
     local mods = {}
@@ -1920,8 +2064,10 @@ function FN.broadcastState(includeRecipes, force)
             local diag = diagnoseRecipeCached and diagnoseRecipeCached(rec, rec.outCount or 1, true) or nil
             rList[i] = {
                 name        = rec.name,
-                cnName      = CONFIG.ENABLE_CN_UI and getCnName(rec.name) or rec.name,
+                cnName      = CN_NAMES[rec.name] or (rec.output and ITEM_CN[rec.output]) or rec.name,
                 kind        = rec.kind,
+                mod         = FN.getRecipeMod(rec),
+                subcat      = FN.getRecipeSubCat(rec),
                 output      = rec.output,
                 outCount    = rec.outCount,
                 missing     = getMissingStation(rec),
@@ -1980,6 +2126,190 @@ function FN.getBuffer(key, target)
     return b.win, w, h
 end
 
+function FN.getRecipeMod(rec)
+    if not rec then return "other" end
+    if rec.mod and rec.mod ~= "" then return tostring(rec.mod):lower() end
+    local out = tostring(rec.output or "")
+    local ns = out:match("^([^:]+):")
+    return (ns and ns ~= "") and ns:lower() or "minecraft"
+end
+
+function FN.getRecipeModLabel(modId)
+    if modId == "fav" then return tr("*Fav", "★收藏") end
+    if modId == "all" then return tr("All", "全部") end
+    local cnMap = {
+        minecraft          = "原版",
+        create             = "机械动力",
+        createaddition     = "新纪元",
+        farmersdelight     = "农夫乐事",
+        aeronautics        = "航空学",
+        create_aeronautics = "航空学",
+        computercraft      = "电脑",
+        mekanism           = "通用机械",
+        ae2                = "应用能源",
+    }
+    local enMap = {
+        minecraft          = "MC",
+        create             = "Create",
+        createaddition     = "CA",
+        farmersdelight     = "FD",
+        aeronautics        = "Aero",
+        create_aeronautics = "Aero",
+        computercraft      = "CC",
+    }
+    if CONFIG.ENABLE_CN_UI and cnMap[modId] then return cnMap[modId] end
+    if enMap[modId] then return enMap[modId] end
+    local pretty = modId:sub(1, 1):upper() .. modId:sub(2)
+    return (#pretty > 8) and pretty:sub(1, 8) or pretty
+end
+
+function FN.getRecipeMods()
+    local seen = {}
+    local mods = {}
+    for _, rec in ipairs(RECIPES) do
+        local m = FN.getRecipeMod(rec)
+        if not seen[m] then
+            seen[m] = true
+            table.insert(mods, m)
+        end
+    end
+    table.sort(mods, function(a, b)
+        if a == "create" then return true end
+        if b == "create" then return false end
+        if a == "minecraft" then return true end
+        if b == "minecraft" then return false end
+        return a < b
+    end)
+    local out = { "fav", "all" }
+    for _, m in ipairs(mods) do table.insert(out, m) end
+    return out
+end
+
+function FN.getRecipeSubCat(rec)
+    if not rec then return "misc" end
+    if rec.subcat and rec.subcat ~= "" then return rec.subcat end
+    local id = tostring(rec.output or ""):lower()
+    local bare = id:match(":(.+)$") or id
+    local kind = rec.kind or ""
+
+    -- 1. 食物与烹饪
+    if kind == "smoke" or bare:find("cooked_") or bare:find("baked_") or bare:find("bread")
+        or bare:find("cake") or bare:find("pie") or bare:find("cookie") or bare:find("stew")
+        or bare:find("soup") or bare:find("golden_apple") or bare:find("golden_carrot")
+        or bare:find("sugar") or bare:find("honey_bottle") or bare:find("milk_bucket")
+        or bare:find("chocolate") or bare:find("tea") or bare:find("dough") or bare:find("flour") then
+        return "food"
+    end
+    -- 2. 红石、传动与机械
+    if bare:find("redstone") or bare:find("piston") or bare:find("observer") or bare:find("hopper")
+        or bare:find("dispenser") or bare:find("dropper") or bare:find("comparator") or bare:find("repeater")
+        or bare:find("rail") or bare:find("minecart") or bare:find("lever") or bare:find("button")
+        or bare:find("pressure_plate") or bare:find("target") or bare:find("tripwire") or bare:find("daylight")
+        or bare:find("sculk") or bare:find("crafter") or bare:find("lamp") or bare:find("bulb")
+        or bare:find("shaft") or bare:find("cogwheel") or bare:find("gear") or bare:find("belt")
+        or bare:find("funnel") or bare:find("chute") or bare:find("depot") or bare:find("basin")
+        or bare:find("deployer") or bare:find("press") or bare:find("mixer") or bare:find("saw")
+        or bare:find("crushing") or bare:find("spout") or bare:find("fan") or bare:find("pipe")
+        or bare:find("pump") or bare:find("tank") or bare:find("valve") or bare:find("engine")
+        or bare:find("wheel") or bare:find("bearing") or bare:find("clutch") or bare:find("casing")
+        or bare:find("track") or bare:find("mechanism") or bare:find("tube") or bare:find("burner") then
+        return "tech"
+    end
+    -- 3. 工具、武器与装备
+    if bare:find("sword") or bare:find("pickaxe") or bare:find("_axe") or bare:find("shovel")
+        or bare:find("_hoe") or bare:find("helmet") or bare:find("chestplate") or bare:find("leggings")
+        or bare:find("boots") or bare:find("bow") or bare:find("arrow") or bare:find("shield")
+        or bare:find("shears") or bare:find("flint_and_steel") or bare:find("fishing_rod")
+        or bare:find("compass") or bare:find("clock") or bare:find("spyglass") or bare:find("brush")
+        or bare:find("mace") or bare:find("wrench") or bare:find("goggles") or bare:find("sand_paper")
+        or bare:find("bucket") or bare:find("lead") or bare:find("boat") then
+        return "tools"
+    end
+    -- 4. 功能方块与装饰
+    if bare:find("chest") or bare:find("barrel") or bare:find("furnace") or bare:find("smoker")
+        or bare:find("crafting_table") or bare:find("anvil") or bare:find("enchanting") or bare:find("brewing")
+        or bare:find("cauldron") or bare:find("beacon") or bare:find("bed") or bare:find("torch")
+        or bare:find("lantern") or bare:find("candle") or bare:find("banner") or bare:find("sign")
+        or bare:find("shulker") or bare:find("bookshelf") or bare:find("lectern") or bare:find("loom")
+        or bare:find("stonecutter") or bare:find("grindstone") or bare:find("smithing") or bare:find("cartography")
+        or bare:find("composter") or bare:find("beehive") or bare:find("respawn") or bare:find("lodestone")
+        or bare:find("painting") or bare:find("item_frame") or bare:find("armor_stand") or bare:find("flower_pot")
+        or bare:find("jukebox") or bare:find("note_block") or bare:find("vault") then
+        return "decor"
+    end
+    -- 5. 建筑方块（木、石、砖、玻璃、陶瓦、混凝土）
+    if bare:find("planks") or bare:find("slab") or bare:find("stairs") or bare:find("fence")
+        or bare:find("door") or bare:find("trapdoor") or bare:find("wall") or bare:find("brick")
+        or bare:find("stone") or bare:find("deepslate") or bare:find("tuff") or bare:find("granite")
+        or bare:find("diorite") or bare:find("andesite") or bare:find("quartz") or bare:find("prismarine")
+        or bare:find("purpur") or bare:find("basalt") or bare:find("terracotta") or bare:find("concrete")
+        or bare:find("glass") or bare:find("wool") or bare:find("carpet") or bare:find("copper")
+        or bare:find("wood") or bare:find("log") or bare:find("hyphae") or bare:find("stem")
+        or bare:find("bamboo") or bare:find("ladder") or bare:find("scaffolding") or bare:find("bars")
+        or bare:find("chain") or bare:find("moss") or bare:find("mud") or bare:find("snow") or bare:find("ice") then
+        return "build"
+    end
+    -- 6. 矿物、锭、染料与基础材料
+    if kind == "smelt" or bare:find("ingot") or bare:find("nugget") or bare:find("sheet")
+        or bare:find("dye") or bare:find("dust") or bare:find("powder") or bare:find("coal")
+        or bare:find("charcoal") or bare:find("diamond") or bare:find("emerald") or bare:find("lapis")
+        or bare:find("amethyst") or bare:find("netherite") or bare:find("blaze") or bare:find("ender")
+        or bare:find("paper") or bare:find("book") or bare:find("stick") or bare:find("bone")
+        or bare:find("leather") or bare:find("slime") or bare:find("magma") or bare:find("clay")
+        or bare:find("alloy") or bare:find("raw_") or bare:find("block") then
+        return "mat"
+    end
+    return "misc"
+end
+
+function FN.getSubCatLabel(subId)
+    local map = {
+        __ALL__ = { en = "All in Group",   cn = "全部展开" },
+        tech    = { en = "Redstone & Tech", cn = "红石与机械" },
+        tools   = { en = "Tools & Gear",   cn = "工具与装备" },
+        build   = { en = "Building Blocks", cn = "建筑与石木" },
+        decor   = { en = "Functional",     cn = "功能与装饰" },
+        mat     = { en = "Ores & Materials", cn = "矿物与材料" },
+        food    = { en = "Food & Cooking", cn = "食物与烹饪" },
+        misc    = { en = "Other Items",    cn = "其他物品" },
+    }
+    local m = map[subId]
+    if m then return tr(m.en, m.cn) end
+    return tostring(subId or "-")
+end
+
+function FN.getRecipeSubFolders()
+    local kinds = nil
+    if uiState.category ~= "all" then
+        for _, c in ipairs(CATEGORIES) do
+            if c.id == uiState.category then kinds = c.kinds break end
+        end
+    end
+    local modF = uiState.recipeModFilter or "fav"
+    local counts = {}
+    local total = 0
+    for _, rec in ipairs(RECIPES) do
+        local catOk = (uiState.category == "all") or (kinds and kinds[rec.kind])
+        local modOk = (modF == "all") or (FN.getRecipeMod(rec) == modF)
+        if catOk and modOk then
+            local sc = FN.getRecipeSubCat(rec)
+            counts[sc] = (counts[sc] or 0) + 1
+            total = total + 1
+        end
+    end
+    local order = { "tech", "mat", "tools", "decor", "build", "food", "misc" }
+    local folders = {}
+    if total > 0 then
+        table.insert(folders, { id = "__ALL__", count = total })
+    end
+    for _, sc in ipairs(order) do
+        if (counts[sc] or 0) > 0 then
+            table.insert(folders, { id = sc, count = counts[sc] })
+        end
+    end
+    return folders
+end
+
 function FN.getFilteredRecipes()
     local kinds = nil
     if uiState.category ~= "all" then
@@ -1991,21 +2321,41 @@ function FN.getFilteredRecipes()
         end
     end
     local q = (uiState.menuSearch or ""):lower()
+    local modF = uiState.recipeModFilter or "fav"
     local favOut, normOut = {}, {}
     for i, rec in ipairs(RECIPES) do
         local catOk = (uiState.category == "all") or (kinds and kinds[rec.kind])
-        if catOk then
+        local isFav = (uiState.favRecipes[rec.name] == true)
+        local modOk = true
+        if q == "" then
+            -- 无搜索关键词时按收藏/模组归类过滤；输入关键词时自动跨全库检索方便快速找配方
+            if modF == "fav" then
+                modOk = isFav
+            elseif modF ~= "all" then
+                modOk = (FN.getRecipeMod(rec) == modF)
+            end
+        elseif modF ~= "all" and modF ~= "fav" then
+            modOk = (FN.getRecipeMod(rec) == modF)
+        end
+        local subOk = true
+        if q == "" and modF ~= "fav" and uiState.recipeSubCat and uiState.recipeSubCat ~= "__ALL__" then
+            subOk = (FN.getRecipeSubCat(rec) == uiState.recipeSubCat)
+        end
+        if catOk and modOk and subOk then
             local matchOk = true
             if q ~= "" then
                 local cn = recLabel(rec):lower()
                 local en = (rec.name or ""):lower()
                 local outId = (rec.output or ""):lower()
+                local modId = FN.getRecipeMod(rec)
+                local modLbl = FN.getRecipeModLabel(modId):lower()
                 local tag = ((KIND_META[rec.kind] and KIND_META[rec.kind].tag) or ""):lower()
-                matchOk = cn:find(q, 1, true) or en:find(q, 1, true) or outId:find(q, 1, true) or tag:find(q, 1, true)
+                matchOk = cn:find(q, 1, true) or en:find(q, 1, true) or outId:find(q, 1, true)
+                    or modId:find(q, 1, true) or modLbl:find(q, 1, true) or tag:find(q, 1, true)
             end
             if matchOk then
                 local entry = { idx = i, rec = rec }
-                if uiState.favRecipes[rec.name] then
+                if isFav then
                     table.insert(favOut, entry)
                 else
                     table.insert(normOut, entry)
@@ -2426,18 +2776,84 @@ function FN.renderMenu(win, w, h, btns)
             drawButton(win, btns, "m_clear_search", leftX + 1 + sbW + 1, sbY, 2, "X", colors.red, colors.white)
         end
 
-        local listStartY = topY + 2
-        local listRows = math.max(3, panelH - 3)
-        local totalPages = math.max(1, math.ceil(math.max(1, #filtered) / listRows))
-        if uiState.page > totalPages then uiState.page = totalPages end
-        if uiState.page < 1 then uiState.page = 1 end
+        -- 模组归类与收藏筛选栏（最外层默认显示 ★收藏，可一键切「全部」或按模组归类）
+        local modBarY = topY + 2
+        local modList = FN.getRecipeMods()
+        local mx = leftX + 1
+        local maxMx = leftX + leftW - 4
+        local modOverflow = false
+        for _, mid in ipairs(modList) do
+            local isAct = ((uiState.recipeModFilter or "fav") == mid)
+            local lbl = FN.getRecipeModLabel(mid)
+            local lw = utf8Width(lbl) + 2
+            if mx + lw - 1 <= maxMx then
+                local bg = isAct and ((mid == "fav") and colors.yellow or colors.lime) or colors.lightGray
+                local fg = isAct and colors.black or colors.white
+                drawButton(win, btns, "rmod_" .. mid, mx, modBarY, lw, " " .. lbl .. " ", bg, fg)
+                mx = mx + lw + 1
+            else
+                modOverflow = true
+            end
+        end
+        if modOverflow then
+            drawButton(win, btns, "rmod_cycle", leftX + leftW - 3, modBarY, 2, "\16", colors.blue, colors.white)
+        end
 
-        local startPos = (uiState.page - 1) * listRows + 1
-        local endPos = math.min(#filtered, startPos + listRows - 1)
+        local curModF = uiState.recipeModFilter or "fav"
+        local showFolders = (curModF ~= "fav") and (not hasQ) and (uiState.recipeSubCat == nil)
+        local listStartY = topY + 3
+        local listRows = math.max(3, panelH - 4)
 
-        if #filtered == 0 then
-            drawText(win, leftX + 2, listStartY + 1, hasQ and tr("No match", "未找到匹配配方") or tr("No recipes", "当前分类无配方"), colors.brown, colors.gray, leftW - 4)
+        if (not showFolders) and (curModF ~= "fav") and (not hasQ) and uiState.recipeSubCat then
+            -- 二级菜单返回面包屑栏
+            local backLbl = tr(" < Folders ", " < 返回分类 ")
+            local backW = utf8Width(backLbl)
+            drawButton(win, btns, "rsub_back", leftX + 1, listStartY, backW, backLbl, colors.blue, colors.white)
+            local crumb = FN.getRecipeModLabel(curModF) .. " > " .. FN.getSubCatLabel(uiState.recipeSubCat)
+            drawText(win, leftX + 2 + backW, listStartY, crumb, colors.cyan, colors.gray, leftW - backW - 3)
+            listStartY = listStartY + 1
+            listRows = math.max(2, listRows - 1)
+        end
+
+        local totalPages = 1
+        if showFolders then
+            local folders = FN.getRecipeSubFolders()
+            totalPages = math.max(1, math.ceil(math.max(1, #folders) / listRows))
+            local curPage = math.max(1, math.min(totalPages, uiState.page))
+            local fStart = (curPage - 1) * listRows + 1
+            local fEnd = math.min(#folders, fStart + listRows - 1)
+            if #folders == 0 then
+                drawText(win, leftX + 2, listStartY + 1, tr("No recipes in this mod", "当前模组无配方"), colors.brown, colors.gray, leftW - 4)
+            else
+                for fpos = fStart, fEnd do
+                    local fd = folders[fpos]
+                    local rowY = listStartY + (fpos - fStart)
+                    local isAllDir = (fd.id == "__ALL__")
+                    local rowBg = isAllDir and colors.lightGray or colors.gray
+                    FN.fillRect(win, leftX, rowY, leftW, 1, rowBg)
+                    drawText(win, leftX + 1, rowY, isAllDir and ico("*", "◆") or ico(">", "▸"),
+                        isAllDir and colors.lime or colors.yellow, rowBg)
+                    local cntStr = string.format("(%d)", fd.count)
+                    drawText(win, leftX + 3, rowY, FN.getSubCatLabel(fd.id),
+                        isAllDir and colors.lime or colors.white, rowBg, leftW - #cntStr - 5)
+                    drawText(win, leftX + leftW - #cntStr - 1, rowY, cntStr, colors.cyan, rowBg)
+                    table.insert(btns, { id = "rsub_" .. fd.id, x1 = leftX, y1 = rowY, x2 = leftX + leftW - 1, y2 = rowY })
+                end
+            end
+        elseif #filtered == 0 then
+            if curModF == "fav" and not hasQ then
+                drawText(win, leftX + 2, listStartY + 1, tr("No favorite recipes yet", "暂无收藏配方（点右侧 ★ 即可收藏）"), colors.brown, colors.gray, leftW - 4)
+                local browseLbl = tr(" Browse All Recipes ", " 浏览全部 / 按模组选配方 ")
+                local bw = math.min(leftW - 4, utf8Width(browseLbl))
+                drawButton(win, btns, "rmod_all", leftX + 2, listStartY + 3, bw, browseLbl, colors.blue, colors.white)
+            else
+                drawText(win, leftX + 2, listStartY + 1, hasQ and tr("No match", "未找到匹配配方") or tr("No recipes", "当前分类无配方"), colors.brown, colors.gray, leftW - 4)
+            end
         else
+            totalPages = math.max(1, math.ceil(math.max(1, #filtered) / listRows))
+            local curPage = math.max(1, math.min(totalPages, uiState.page))
+            local startPos = (curPage - 1) * listRows + 1
+            local endPos = math.min(#filtered, startPos + listRows - 1)
             for pos = startPos, endPos do
                 local entry = filtered[pos]
                 local rec = entry.rec
@@ -2476,14 +2892,17 @@ function FN.renderMenu(win, w, h, btns)
 
         local navY = topY + panelH - 1
         FN.fillRect(win, leftX, navY, leftW, 1, colors.lightGray)
+        local dispPage = math.max(1, math.min(totalPages, uiState.page))
         drawButton(win, btns, "prev_page", leftX, navY, 5, "\17",
-            uiState.page > 1 and colors.blue or colors.gray,
-            uiState.page > 1 and colors.white or colors.brown)
-        local pageStr = string.format("%d/%d", uiState.page, totalPages)
+            dispPage > 1 and colors.blue or colors.gray,
+            dispPage > 1 and colors.white or colors.brown)
+        btns[#btns].maxPage = totalPages
+        local pageStr = string.format("%d/%d", dispPage, totalPages)
         drawText(win, leftX + math.floor((leftW - #pageStr) / 2), navY, pageStr, colors.white, colors.lightGray)
         drawButton(win, btns, "next_page", leftX + leftW - 5, navY, 5, "\16",
-            uiState.page < totalPages and colors.blue or colors.gray,
-            uiState.page < totalPages and colors.white or colors.brown)
+            dispPage < totalPages and colors.blue or colors.gray,
+            dispPage < totalPages and colors.white or colors.brown)
+        btns[#btns].maxPage = totalPages
 
         -- 右侧：详情 + 控制卡片
         local ctrlH = 6
@@ -2652,13 +3071,40 @@ function FN.renderMenu(win, w, h, btns)
     else
         -- 窄屏紧凑布局
         local listTop = 3
-        local listRows = math.max(3, h - 8)
+        local modBarY = listTop
+        local modList = FN.getRecipeMods()
+        local nmx = 1
+        local nMaxX = w - 3
+        local nOverflow = false
+        FN.fillRect(win, 1, modBarY, w, 1, colors.black)
+        for _, mid in ipairs(modList) do
+            local isAct = ((uiState.recipeModFilter or "fav") == mid)
+            local lbl = FN.getRecipeModLabel(mid)
+            local lw = utf8Width(lbl)
+            if nmx + lw - 1 <= nMaxX then
+                drawButton(win, btns, "rmod_" .. mid, nmx, modBarY, lw, lbl,
+                    isAct and ((mid == "fav") and colors.yellow or colors.lime) or colors.gray,
+                    isAct and colors.black or colors.white)
+                nmx = nmx + lw + 1
+            else
+                nOverflow = true
+            end
+        end
+        if nOverflow then
+            drawButton(win, btns, "rmod_cycle", w - 2, modBarY, 2, "\16", colors.blue, colors.white)
+        end
+
+        listTop = listTop + 1
+        local listRows = math.max(3, h - 9)
         local totalPages = math.max(1, math.ceil(math.max(1, #filtered) / listRows))
-        if uiState.page > totalPages then uiState.page = totalPages end
-        if uiState.page < 1 then uiState.page = 1 end
+        local dispPage = math.max(1, math.min(totalPages, uiState.page))
 
         FN.fillRect(win, 1, listTop, w, listRows, colors.gray)
-        local startPos = (uiState.page - 1) * listRows + 1
+        if #filtered == 0 and (uiState.recipeModFilter or "fav") == "fav" then
+            drawText(win, 2, listTop, tr("No favorites yet", "暂无收藏配方"), colors.brown, colors.gray, w - 2)
+            drawButton(win, btns, "rmod_all", 2, listTop + 1, math.min(w - 2, 16), tr(" Browse All ", " 浏览全部配方 "), colors.blue, colors.white)
+        end
+        local startPos = (dispPage - 1) * listRows + 1
         local endPos = math.min(#filtered, startPos + listRows - 1)
         for pos = startPos, endPos do
             local entry = filtered[pos]
@@ -2680,9 +3126,11 @@ function FN.renderMenu(win, w, h, btns)
         local navY = h - 4
         FN.fillRect(win, 1, navY, w, 1, colors.lightGray)
         drawButton(win, btns, "prev_page", 1, navY, 4, "\17", colors.blue, colors.white)
-        local pStr = string.format("%d/%d", uiState.page, totalPages)
+        btns[#btns].maxPage = totalPages
+        local pStr = string.format("%d/%d", dispPage, totalPages)
         drawText(win, math.floor((w - #pStr) / 2) + 1, navY, pStr, colors.white, colors.lightGray)
         drawButton(win, btns, "next_page", w - 3, navY, 4, "\16", colors.blue, colors.white)
+        btns[#btns].maxPage = totalPages
 
         local tgtY = h - 3
         local tgtStr = uiState.targetStock == 0 and tr("Inf", "无限") or tostring(uiState.targetStock)
@@ -3128,14 +3576,38 @@ function FN.getFluidColor(id)
     return colors.magenta
 end
 
+function FN.getVaultSubFolders()
+    local mFilter = uiState.vaultModFilter or "all"
+    local counts, total = {}, 0
+    for _, it in ipairs(uiState.vaultItems) do
+        if (mFilter == "all") or (it.mod == mFilter) then
+            local sc = it.subcat or FN.getRecipeSubCat({ output = it.id })
+            counts[sc] = (counts[sc] or 0) + 1
+            total = total + 1
+        end
+    end
+    local order = { "tech", "mat", "tools", "decor", "build", "food", "misc" }
+    local folders = {}
+    if total > 0 then table.insert(folders, { id = "__ALL__", count = total }) end
+    for _, sc in ipairs(order) do
+        if (counts[sc] or 0) > 0 then table.insert(folders, { id = sc, count = counts[sc] }) end
+    end
+    return folders
+end
+
 function FN.getFilteredVaultItems()
     local q = uiState.vaultSearch:lower()
     local mFilter = uiState.vaultModFilter or "all"
+    local scFilter = uiState.vaultSubCat
     local out = {}
     for _, it in ipairs(uiState.vaultItems) do
         local okMod = (mFilter == "all") or (it.mod == mFilter)
+        local okSub = true
+        if q == "" and (not uiState.vaultTopHogs) and scFilter and scFilter ~= "FOLDERS" and scFilter ~= "__ALL__" then
+            okSub = ((it.subcat or FN.getRecipeSubCat({ output = it.id })) == scFilter)
+        end
         local okQ = (q == "") or it.name:lower():find(q, 1, true) or it.id:lower():find(q, 1, true)
-        if okMod and okQ then
+        if okMod and okSub and okQ then
             table.insert(out, it)
         end
     end
@@ -3207,27 +3679,39 @@ renderVault = function(win, w, h, btns, isSideScreen)
             or ((uiState.vaultSort == "slots") and tr("Slot v", "占格↓") or tr("Name", "名称"))
         drawButton(win, btns, "v_toggle_sort", w - 8, 2, 8, sortLbl, colors.lightGray, colors.yellow)
 
-        -- 第 3 行：模组前缀筛选 + 异常大户前 10 开关
-        local mLbl = (uiState.vaultModFilter == "all")
-            and tr("Mod: All", "模组:全部")
-            or (tr("Mod:", "模组:") .. uiState.vaultModFilter)
-        local mW = math.min(math.max(12, utf8Width(mLbl) + 2), math.max(12, math.floor(w * 0.45)))
-        drawButton(win, btns, "v_mod_filter", 2, 3, mW, mLbl,
-            uiState.vaultModFilter ~= "all" and colors.cyan or colors.gray,
-            uiState.vaultModFilter ~= "all" and colors.black or colors.white)
-        local nextX = 2 + mW + 1
-        if uiState.vaultModFilter ~= "all" then
-            drawButton(win, btns, "v_mod_reset", nextX, 3, 5, tr("All", "重置"), colors.lightGray, colors.yellow)
-            nextX = nextX + 6
+        -- 第 3 行：直达横排模组按钮（一键切换不循环） + 右侧固定「分类」「大户」开关
+        local hogLbl = uiState.vaultTopHogs and tr("Top10*", "大户*") or tr("Top10", "大户")
+        local hogW = utf8Width(hogLbl) + 2
+        local vCatOn = (uiState.vaultSubCat ~= nil)
+        local vCatLbl = vCatOn and tr("Dirs*", "分类*") or tr("Dirs", "分类")
+        local vCatW = utf8Width(vCatLbl) + 2
+        local rightReserved = hogW + vCatW + 2
+        drawButton(win, btns, "v_top_hogs", w - hogW, 3, hogW, hogLbl,
+            uiState.vaultTopHogs and colors.orange or colors.gray,
+            uiState.vaultTopHogs and colors.black or colors.pink)
+        drawButton(win, btns, "v_cat_toggle", w - hogW - vCatW - 1, 3, vCatW, vCatLbl,
+            vCatOn and colors.lime or colors.gray,
+            vCatOn and colors.black or colors.white)
+
+        local vMods = uiState.vaultMods or { "all" }
+        local vmx = 2
+        local vMaxX = w - rightReserved - 3
+        local vModOverflow = false
+        for _, mid in ipairs(vMods) do
+            local isAct = ((uiState.vaultModFilter or "all") == mid)
+            local lbl = (mid == "all") and tr("All", "全部") or FN.getRecipeModLabel(mid)
+            local lw = utf8Width(lbl) + 2
+            if vmx + lw - 1 <= vMaxX then
+                drawButton(win, btns, "v_mod_set_" .. mid, vmx, 3, lw, " " .. lbl .. " ",
+                    isAct and colors.cyan or colors.gray,
+                    isAct and colors.black or colors.white)
+                vmx = vmx + lw + 1
+            else
+                vModOverflow = true
+            end
         end
-        local hogLbl = uiState.vaultTopHogs
-            and (ico("!", "!") .. tr(" TOP10 HOGS ON", " 大户前10(开)"))
-            or tr("Top10 Slot Hogs", "大户前10排行")
-        local hogW = math.min(w - nextX, math.max(13, utf8Width(hogLbl) + 2))
-        if hogW >= 10 then
-            drawButton(win, btns, "v_top_hogs", nextX, 3, hogW, hogLbl,
-                uiState.vaultTopHogs and colors.orange or colors.gray,
-                uiState.vaultTopHogs and colors.black or colors.pink)
+        if vModOverflow then
+            drawButton(win, btns, "v_mod_filter", vMaxX + 1, 3, 2, "\16", colors.blue, colors.white)
         end
 
         local filtered = FN.getFilteredVaultItems()
@@ -3252,19 +3736,55 @@ renderVault = function(win, w, h, btns, isSideScreen)
             drawCardHeader(win, leftX, topY, leftW, tr(" VAULT ITEMS", " 仓储物品"),
                 string.format("%d/%d", uiState.vaultUsed, uiState.vaultTotal), colors.brown, colors.lime)
 
+            local vHasQ = (uiState.vaultSearch ~= "")
+            local vShowFolders = (not vHasQ) and (not uiState.vaultTopHogs) and (uiState.vaultSubCat == "FOLDERS")
+            local vListTop = topY + 1
             local listRows = math.max(3, bodyH - 2)
-            local totalPages = math.max(1, math.ceil(math.max(1, #filtered) / listRows))
-            if uiState.vaultPage > totalPages then uiState.vaultPage = totalPages end
-            if uiState.vaultPage < 1 then uiState.vaultPage = 1 end
+            if (not vShowFolders) and (not vHasQ) and (not uiState.vaultTopHogs) and uiState.vaultSubCat and uiState.vaultSubCat ~= "FOLDERS" then
+                local backLbl = tr(" < Dirs ", " < 返回分类 ")
+                local backW = utf8Width(backLbl)
+                drawButton(win, btns, "v_sub_back", leftX + 1, vListTop, backW, backLbl, colors.blue, colors.white)
+                local mTxt = (uiState.vaultModFilter == "all") and tr("All", "全仓") or FN.getRecipeModLabel(uiState.vaultModFilter)
+                drawText(win, leftX + 2 + backW, vListTop, mTxt .. " > " .. FN.getSubCatLabel(uiState.vaultSubCat), colors.cyan, colors.gray, leftW - backW - 3)
+                vListTop = vListTop + 1
+                listRows = math.max(2, listRows - 1)
+            end
 
-            if #filtered == 0 then
-                drawText(win, leftX + 2, topY + 2, tr("No matching items", "未找到匹配物品"), colors.brown, colors.gray, leftW - 4)
+            local totalPages = 1
+            if vShowFolders then
+                local folders = FN.getVaultSubFolders()
+                totalPages = math.max(1, math.ceil(math.max(1, #folders) / listRows))
+                local curVPage = math.max(1, math.min(totalPages, uiState.vaultPage))
+                local fStart = (curVPage - 1) * listRows + 1
+                local fEnd = math.min(#folders, fStart + listRows - 1)
+                if #folders == 0 then
+                    drawText(win, leftX + 2, vListTop + 1, tr("Vault is empty", "仓库暂无物品"), colors.brown, colors.gray, leftW - 4)
+                else
+                    for fpos = fStart, fEnd do
+                        local fd = folders[fpos]
+                        local rowY = vListTop + (fpos - fStart)
+                        local isAllDir = (fd.id == "__ALL__")
+                        local rowBg = isAllDir and colors.lightGray or colors.gray
+                        FN.fillRect(win, leftX, rowY, leftW, 1, rowBg)
+                        drawText(win, leftX + 1, rowY, isAllDir and ico("*", "◆") or ico(">", "▸"),
+                            isAllDir and colors.lime or colors.yellow, rowBg)
+                        local cStr = string.format("(%d)", fd.count)
+                        drawText(win, leftX + 3, rowY, FN.getSubCatLabel(fd.id),
+                            isAllDir and colors.lime or colors.white, rowBg, leftW - #cStr - 5)
+                        drawText(win, leftX + leftW - #cStr - 1, rowY, cStr, colors.cyan, rowBg)
+                        table.insert(btns, { id = "v_sub_" .. fd.id, x1 = leftX, y1 = rowY, x2 = leftX + leftW - 1, y2 = rowY })
+                    end
+                end
+            elseif #filtered == 0 then
+                drawText(win, leftX + 2, vListTop + 1, tr("No matching items", "未找到匹配物品"), colors.brown, colors.gray, leftW - 4)
             else
-                local sIdx = (uiState.vaultPage - 1) * listRows + 1
+                totalPages = math.max(1, math.ceil(math.max(1, #filtered) / listRows))
+                local curVPage = math.max(1, math.min(totalPages, uiState.vaultPage))
+                local sIdx = (curVPage - 1) * listRows + 1
                 local eIdx = math.min(#filtered, sIdx + listRows - 1)
                 for i = sIdx, eIdx do
                     local it = filtered[i]
-                    local rowY = topY + 1 + (i - sIdx)
+                    local rowY = vListTop + (i - sIdx)
                     local isSel = (it.id == uiState.vaultSelId)
                     local rowBg = isSel and colors.blue or colors.gray
                     FN.fillRect(win, leftX, rowY, leftW, 1, rowBg)
@@ -3289,10 +3809,13 @@ renderVault = function(win, w, h, btns, isSideScreen)
 
             local navY = topY + bodyH - 1
             FN.fillRect(win, leftX, navY, leftW, 1, colors.lightGray)
-            drawButton(win, btns, "v_prev", leftX, navY, 4, ico("<", "◀"), uiState.vaultPage > 1 and colors.blue or colors.gray, colors.white)
-            local pStr = string.format("%d/%d", uiState.vaultPage, totalPages)
+            local dispVPage = math.max(1, math.min(totalPages, uiState.vaultPage))
+            drawButton(win, btns, "v_prev", leftX, navY, 4, ico("<", "◀"), dispVPage > 1 and colors.blue or colors.gray, colors.white)
+            btns[#btns].maxPage = totalPages
+            local pStr = string.format("%d/%d", dispVPage, totalPages)
             drawText(win, leftX + math.floor((leftW - #pStr) / 2), navY, pStr, colors.white, colors.lightGray)
-            drawButton(win, btns, "v_next", leftX + leftW - 4, navY, 4, ico(">", "▶"), uiState.vaultPage < totalPages and colors.blue or colors.gray, colors.white)
+            drawButton(win, btns, "v_next", leftX + leftW - 4, navY, 4, ico(">", "▶"), dispVPage < totalPages and colors.blue or colors.gray, colors.white)
+            btns[#btns].maxPage = totalPages
 
             local selRecIdx, selRec = nil, nil
             if selItem then selRecIdx, selRec = FN.findRecipeIdxByOutput(selItem.id) end
@@ -4167,9 +4690,24 @@ function FN.handleRunEvent(ev, p1, p2, p3, p4)
                             local cur = 1
                             for idx, m in ipairs(mods) do if m == uiState.vaultModFilter then cur = idx break end end
                             uiState.vaultModFilter = mods[(cur % #mods) + 1] or "all"
+                            uiState.vaultSubCat = (uiState.vaultModFilter ~= "all") and "FOLDERS" or nil
+                            uiState.vaultPage = 1
+                        elseif b.id:sub(1, 10) == "v_mod_set_" then
+                            uiState.vaultModFilter = b.id:sub(11)
+                            uiState.vaultSubCat = (uiState.vaultModFilter ~= "all") and "FOLDERS" or nil
                             uiState.vaultPage = 1
                         elseif b.id == "v_mod_reset" then
                             uiState.vaultModFilter = "all"
+                            uiState.vaultSubCat = nil
+                            uiState.vaultPage = 1
+                        elseif b.id == "v_cat_toggle" then
+                            uiState.vaultSubCat = (uiState.vaultSubCat == nil) and "FOLDERS" or nil
+                            uiState.vaultPage = 1
+                        elseif b.id == "v_sub_back" then
+                            uiState.vaultSubCat = "FOLDERS"
+                            uiState.vaultPage = 1
+                        elseif b.id:sub(1, 6) == "v_sub_" then
+                            uiState.vaultSubCat = b.id:sub(7)
                             uiState.vaultPage = 1
                         elseif b.id == "v_top_hogs" then
                             uiState.vaultTopHogs = not uiState.vaultTopHogs
@@ -4197,8 +4735,8 @@ function FN.handleRunEvent(ev, p1, p2, p3, p4)
                         elseif b.id == "vc_next" then uiState.capPage = uiState.capPage + 1
                         elseif b.id == "v_defrag" then FN.defragmentStorages()
                         elseif b.id == "v_refresh" then FN.refreshVaultIndex() FN.refreshFluidTelemetry()
-                        elseif b.id == "v_prev" then uiState.vaultPage = math.max(1, uiState.vaultPage - 1)
-                        elseif b.id == "v_next" then uiState.vaultPage = uiState.vaultPage + 1
+                        elseif b.id == "v_prev" then uiState.vaultPage = math.max(1, (b.maxPage and math.min(b.maxPage, uiState.vaultPage) or uiState.vaultPage) - 1)
+                        elseif b.id == "v_next" then uiState.vaultPage = b.maxPage and math.min(b.maxPage, uiState.vaultPage + 1) or (uiState.vaultPage + 1)
                         elseif b.id == "vf_prev" then uiState.fluidPage = math.max(1, uiState.fluidPage - 1)
                         elseif b.id == "vf_next" then uiState.fluidPage = uiState.fluidPage + 1
                         elseif b.id == "vq_m16" then uiState.vaultQty = math.max(1, uiState.vaultQty - 16)
@@ -4237,7 +4775,7 @@ function FN.handleRunEvent(ev, p1, p2, p3, p4)
                         break
                     end
                 end
-            else
+            elseif (ev == "mouse_click") or (monitorName and p1 == monitorName) then
                 local btns = (ev == "monitor_touch") and uiState.monButtons or uiState.termButtons
                 for _, b in ipairs(btns) do
                     if b.id == "stop" and tx >= b.x1 and tx <= b.x2 and ty >= b.y1 and ty <= b.y2 then
@@ -5531,9 +6069,35 @@ function FN.handleHostRemoteCmd(msg)
     end
 end
 
-function FN.handleButton(id)
+function FN.handleButton(id, maxPage)
     if id:sub(1, 4) == "sel_" then uiState.selectedIdx = tonumber(id:sub(5)) or 1 uiState.menuSearching = false return
     elseif id:sub(1, 4) == "cat_" then uiState.category = id:sub(5) uiState.page = 1 uiState.menuSearching = false return
+    elseif id == "rmod_cycle" then
+        local mods = FN.getRecipeMods()
+        local cur = uiState.recipeModFilter or "fav"
+        local nextIdx = 1
+        for i, m in ipairs(mods) do
+            if m == cur then nextIdx = (i % #mods) + 1 break end
+        end
+        uiState.recipeModFilter = mods[nextIdx]
+        uiState.recipeSubCat = nil
+        uiState.page = 1
+        uiState.menuSearching = false
+        return
+    elseif id:sub(1, 5) == "rmod_" then
+        uiState.recipeModFilter = id:sub(6)
+        uiState.recipeSubCat = nil
+        uiState.page = 1
+        uiState.menuSearching = false
+        return
+    elseif id == "rsub_back" then
+        uiState.recipeSubCat = nil
+        uiState.page = 1
+        return
+    elseif id:sub(1, 5) == "rsub_" then
+        uiState.recipeSubCat = id:sub(6)
+        uiState.page = 1
+        return
     elseif id == "m_focus_search" then uiState.menuSearching = not uiState.menuSearching return
     elseif id == "m_clear_search" then uiState.menuSearch = "" uiState.menuSearching = false uiState.page = 1 return
     elseif id == "toggle_fav" then
@@ -5548,8 +6112,14 @@ function FN.handleButton(id)
         end
         return
     elseif id == "theme" then uiState.themeIdx = (uiState.themeIdx % #THEMES) + 1 FN.applyAllPalettes() return
-    elseif id == "prev_page" then uiState.page = uiState.page - 1 return
-    elseif id == "next_page" then uiState.page = uiState.page + 1 return
+    elseif id == "prev_page" then
+        local cur = maxPage and math.min(maxPage, uiState.page) or uiState.page
+        uiState.page = math.max(1, cur - 1)
+        return
+    elseif id == "next_page" then
+        local nxt = uiState.page + 1
+        uiState.page = maxPage and math.min(maxPage, nxt) or nxt
+        return
     elseif id == "t_m16" then uiState.targetStock = math.max(0, uiState.targetStock - 16) return
     elseif id == "t_m1"  then uiState.targetStock = math.max(0, uiState.targetStock - 1) return
     elseif id == "t_p1"  then uiState.targetStock = uiState.targetStock + 1 return
@@ -5632,10 +6202,29 @@ function FN.handleButton(id)
         local cur = 1
         for idx, m in ipairs(mods) do if m == uiState.vaultModFilter then cur = idx break end end
         uiState.vaultModFilter = mods[(cur % #mods) + 1] or "all"
+        uiState.vaultSubCat = (uiState.vaultModFilter ~= "all") and "FOLDERS" or nil
+        uiState.vaultPage = 1
+        return
+    elseif id:sub(1, 10) == "v_mod_set_" then
+        uiState.vaultModFilter = id:sub(11)
+        uiState.vaultSubCat = (uiState.vaultModFilter ~= "all") and "FOLDERS" or nil
         uiState.vaultPage = 1
         return
     elseif id == "v_mod_reset" then
         uiState.vaultModFilter = "all"
+        uiState.vaultSubCat = nil
+        uiState.vaultPage = 1
+        return
+    elseif id == "v_cat_toggle" then
+        uiState.vaultSubCat = (uiState.vaultSubCat == nil) and "FOLDERS" or nil
+        uiState.vaultPage = 1
+        return
+    elseif id == "v_sub_back" then
+        uiState.vaultSubCat = "FOLDERS"
+        uiState.vaultPage = 1
+        return
+    elseif id:sub(1, 6) == "v_sub_" then
+        uiState.vaultSubCat = id:sub(7)
         uiState.vaultPage = 1
         return
     elseif id == "v_top_hogs" then
@@ -5692,8 +6281,14 @@ function FN.handleButton(id)
         uiState.vaultSort = (uiState.vaultSort == "count") and "slots" or ((uiState.vaultSort == "slots") and "name" or "count")
         FN.refreshVaultIndex()
         return
-    elseif id == "v_prev" then uiState.vaultPage = math.max(1, uiState.vaultPage - 1) return
-    elseif id == "v_next" then uiState.vaultPage = uiState.vaultPage + 1 return
+    elseif id == "v_prev" then
+        local cur = maxPage and math.min(maxPage, uiState.vaultPage) or uiState.vaultPage
+        uiState.vaultPage = math.max(1, cur - 1)
+        return
+    elseif id == "v_next" then
+        local nxt = uiState.vaultPage + 1
+        uiState.vaultPage = maxPage and math.min(maxPage, nxt) or nxt
+        return
     elseif id == "vf_prev" then uiState.fluidPage = math.max(1, uiState.fluidPage - 1) return
     elseif id == "vf_next" then uiState.fluidPage = uiState.fluidPage + 1 return
     elseif id == "vq_m16" then uiState.vaultQty = math.max(1, uiState.vaultQty - 16) return
@@ -6079,18 +6674,40 @@ while true do
         end
         autoTimer = os.startTimer(CONFIG.AUTO_CHECK_INTERVAL or 5)
     elseif ev == "monitor_touch" or ev == "mouse_click" then
-        local tx, ty = p2, p3
-        local btns = (ev == "monitor_touch")
-            and ((vaultMonitorName and p1 == vaultMonitorName) and uiState.vaultMonButtons or uiState.monButtons)
-            or uiState.termButtons
-        for _, b in ipairs(btns) do
-            if tx >= b.x1 and tx <= b.x2 and ty >= b.y1 and ty <= b.y2 then
-                local needSync = (b.id == "add_cart" or b.id == "cart_clear" or b.id:sub(1, 2) == "c_"
-                    or b.id == "toggle_dest" or b.id == "dest_storage" or b.id == "dest_chest"
-                    or b.id == "rescan" or b.id == "v_pickup" or b.id == "v_deposit" or b.id == "v_defrag" or b.id == "v_craft_cart" or b.id == "v_craft_now" or b.id == "v_kit_take" or b.id == "v_kit_cart" or b.id == "v_kit_record" or b.id == "v_kit_del" or b.id == "v_toggle_alert" or b.id == "toggle_fav")
-                FN.handleButton(b.id)
-                FN.drawUI(needSync)
-                break
+        local btns, grp = nil, "term"
+        if ev == "monitor_touch" then
+            -- 严格匹配已绑定的主屏/副屏外设名：防止大屏同时紧贴电脑+接网线时，CC 同帧触发 "right" 和 "monitor_X" 两次事件导致连翻两页！
+            if vaultMonitorName and p1 == vaultMonitorName then
+                btns, grp = uiState.vaultMonButtons, "vault"
+            elseif monitorName and p1 == monitorName then
+                btns, grp = uiState.monButtons, "main"
+            end
+        else
+            btns, grp = uiState.termButtons, "term"
+        end
+        if btns then
+            local tx, ty = p2, p3
+            for _, b in ipairs(btns) do
+                if tx >= b.x1 and tx <= b.x2 and ty >= b.y1 and ty <= b.y2 then
+                    local skipDup = false
+                    if ev == "monitor_touch" then
+                        local nowT = os.clock()
+                        local lt = uiState.lastTouch
+                        if lt and lt.grp == grp and lt.btn == b.id and (nowT - lt.t) < 0.16 then
+                            skipDup = true
+                        else
+                            uiState.lastTouch = { grp = grp, btn = b.id, t = nowT }
+                        end
+                    end
+                    if not skipDup then
+                        local needSync = (b.id == "add_cart" or b.id == "cart_clear" or b.id:sub(1, 2) == "c_"
+                            or b.id == "toggle_dest" or b.id == "dest_storage" or b.id == "dest_chest"
+                            or b.id == "rescan" or b.id == "v_pickup" or b.id == "v_deposit" or b.id == "v_defrag" or b.id == "v_craft_cart" or b.id == "v_craft_now" or b.id == "v_kit_take" or b.id == "v_kit_cart" or b.id == "v_kit_record" or b.id == "v_kit_del" or b.id == "v_toggle_alert" or b.id == "toggle_fav")
+                        FN.handleButton(b.id, b.maxPage)
+                        FN.drawUI(needSync)
+                    end
+                    break
+                end
             end
         end
     elseif ev == "mouse_scroll" then
