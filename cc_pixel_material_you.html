@@ -1,0 +1,2212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CC 工厂汉化词典生成器 · Pixel Material You</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<style>
+  :root {
+    --bg: #101411;
+    --surface: #1a201c;
+    --surface-high: #262f29;
+    --primary: #9ed6a1;
+    --on-primary: #103814;
+    --secondary: #2a4032;
+    --tertiary: #7ec8d2;
+    --text: #ecf0ec;
+    --muted: #8b9a8f;
+    --warn: #e4ad6b;
+    --err: #e28e89;
+  }
+  [data-theme="lavender"] {
+    --bg: #131118;
+    --surface: #1e1b26;
+    --surface-high: #2d2838;
+    --primary: #cbb5ff;
+    --on-primary: #341b6b;
+    --secondary: #3a3152;
+    --tertiary: #93c9e8;
+    --text: #efebf5;
+    --muted: #9990ab;
+  }
+  [data-theme="ocean"] {
+    --bg: #0f141a;
+    --surface: #19212b;
+    --surface-high: #263240;
+    --primary: #96c8ff;
+    --on-primary: #003258;
+    --secondary: #26415c;
+    --tertiary: #82d6b8;
+    --text: #ebf1f7;
+    --muted: #8a9db0;
+  }
+  [data-theme="brass"] {
+    --bg: #11151c;
+    --surface: #1b212c;
+    --surface-high: #2a3343;
+    --primary: #e09238;
+    --on-primary: #1c1205;
+    --secondary: #22324b;
+    --tertiary: #38bdf8;
+    --text: #f1f5f9;
+    --muted: #8695ae;
+  }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+  .card {
+    background: var(--surface);
+    border-radius: 24px;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  .surface-high {
+    background: var(--surface-high);
+  }
+  .btn-primary {
+    background: var(--primary);
+    color: var(--on-primary);
+    font-weight: 600;
+    transition: transform 0.12s ease, filter 0.15s ease;
+  }
+  .btn-primary:hover { filter: brightness(1.06); }
+  .btn-primary:active { transform: scale(0.98); }
+  .btn-tonal {
+    background: var(--secondary);
+    color: var(--primary);
+    font-weight: 500;
+    transition: filter 0.15s ease;
+  }
+  .btn-tonal:hover { filter: brightness(1.12); }
+  .btn-ghost {
+    background: var(--surface-high);
+    color: var(--text);
+    transition: filter 0.15s ease;
+  }
+  .btn-ghost:hover { filter: brightness(1.15); }
+  .mono {
+    font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
+  }
+  .input-box {
+    background: var(--surface-high);
+    color: var(--text);
+    border: 1.5px solid transparent;
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+  .input-box:focus {
+    border-color: var(--primary);
+  }
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(16px);
+    background: var(--primary);
+    color: var(--on-primary);
+    padding: 10px 20px;
+    border-radius: 999px;
+    font-weight: 600;
+    font-size: 14px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+    z-index: 50;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+</style>
+</head>
+<body class="min-h-screen p-4 sm:p-6">
+  <div class="max-w-5xl mx-auto space-y-5">
+    <!-- Top Header -->
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-2xl flex items-center justify-center text-lg font-bold" style="background: var(--secondary); color: var(--primary);">⚙</div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight">CC 工厂可视化配置工作台</h1>
+          <p class="text-xs" style="color: var(--muted);">一键生成 <span class="mono">factory_dict.lua</span> 汉化词典与 <span class="mono">factory_recipes.lua</span> 制造配方</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Main App Switcher -->
+        <div class="flex items-center gap-1 p-1 rounded-full surface-high">
+          <button id="appDictBtn" class="px-3.5 py-1.5 rounded-full text-xs font-semibold btn-primary">📖 汉化词典</button>
+          <button id="appRecipeBtn" class="px-3.5 py-1.5 rounded-full text-xs font-semibold btn-ghost">⚙ 配方构建器</button>
+        </div>
+
+        <!-- Theme Switcher -->
+        <div class="flex items-center gap-1 p-1 rounded-full surface-high" id="themeBar">
+        <button data-theme-btn="sage" class="theme-pill px-3 py-1.5 rounded-full text-xs font-medium">鼠尾草</button>
+        <button data-theme-btn="lavender" class="theme-pill px-3 py-1.5 rounded-full text-xs font-medium">薰衣草</button>
+        <button data-theme-btn="ocean" class="theme-pill px-3 py-1.5 rounded-full text-xs font-medium">晴空蓝</button>
+        <button data-theme-btn="brass" class="theme-pill px-3 py-1.5 rounded-full text-xs font-medium">黄铜黑</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Workspace 1: Dictionary Builder -->
+    <div id="dictWorkspace" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Left Column: Input & Single/Batch Generator -->
+      <section class="lg:col-span-7 space-y-4">
+        <div class="card p-5 space-y-4">
+          <!-- Mode Tabs -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button id="modeSingleBtn" class="px-3.5 py-1.5 rounded-full text-sm btn-primary">单条速查</button>
+              <button id="modeBatchBtn" class="px-3.5 py-1.5 rounded-full text-sm btn-ghost">批量转换</button>
+              <button id="modeJarBtn" class="px-3.5 py-1.5 rounded-full text-sm btn-ghost">📦 模组 JAR 提取</button>
+            </div>
+            <div class="flex items-center gap-1.5 text-xs" style="color: var(--muted);">
+              <span>对齐宽度</span>
+              <input id="padWidthInput" type="number" min="16" max="50" value="32" class="input-box w-14 px-2 py-1 rounded-xl text-center mono text-xs" />
+            </div>
+          </div>
+
+          <!-- Single Mode Panel -->
+          <div id="singlePanel" class="space-y-4">
+            <div class="space-y-2">
+              <label class="block text-xs font-medium" style="color: var(--muted);">物品 / 流体 ID（支持直接输入如 <span class="mono">minecraft:flint</span> 或简写 <span class="mono">flint</span>）</label>
+              <div class="flex gap-2">
+                <input id="idInput" type="text" placeholder="例如：minecraft:flint 或 create:brass_ingot" value="minecraft:flint"
+                  class="input-box flex-1 px-4 py-3 rounded-2xl mono text-sm" autocomplete="off" />
+                <button id="clearIdBtn" class="btn-ghost px-3.5 rounded-2xl text-sm" title="清空">✕</button>
+              </div>
+              <!-- Quick Namespace Chips -->
+              <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span class="text-xs" style="color: var(--muted);">快捷前缀:</span>
+                <button data-ns="minecraft:" class="ns-btn px-2.5 py-1 rounded-full text-xs mono surface-high hover:brightness-125">minecraft:</button>
+                <button data-ns="create:" class="ns-btn px-2.5 py-1 rounded-full text-xs mono surface-high hover:brightness-125">create:</button>
+                <button data-ns="farmersdelight:" class="ns-btn px-2.5 py-1 rounded-full text-xs mono surface-high hover:brightness-125">farmersdelight:</button>
+                <button data-ns="createaddition:" class="ns-btn px-2.5 py-1 rounded-full text-xs mono surface-high hover:brightness-125">createaddition:</button>
+              </div>
+              <!-- Live Autocomplete Matches -->
+              <div id="suggestionsBox" class="flex flex-wrap gap-1.5 pt-1"></div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <label class="block text-xs font-medium" style="color: var(--muted);">中文名称（自动匹配，可随时微调）</label>
+                <span id="matchBadge" class="text-xs px-2.5 py-0.5 rounded-full font-medium"></span>
+              </div>
+              <input id="cnInput" type="text" placeholder="自动识别或手动输入中文名" class="input-box w-full px-4 py-3 rounded-2xl text-sm" />
+            </div>
+
+            <!-- Live Generated Lua Line Preview -->
+            <div class="p-4 rounded-2xl space-y-2" style="background: var(--bg);">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-medium" style="color: var(--muted);">实时生成结果</span>
+                <button id="copySingleBtn" class="btn-tonal px-3 py-1 rounded-full text-xs">复制这一行</button>
+              </div>
+              <pre id="singlePreview" class="mono text-sm overflow-x-auto whitespace-pre py-1" style="color: var(--primary);"></pre>
+            </div>
+
+            <div class="flex flex-wrap gap-2.5">
+              <button id="addToListBtn" class="btn-primary flex-1 py-3 px-5 rounded-2xl text-sm">＋ 加入右侧待导出列表 (Enter)</button>
+              <button id="copyAndAddBtn" class="btn-tonal py-3 px-4 rounded-2xl text-sm">复制并加入</button>
+            </div>
+          </div>
+
+          <!-- Batch Mode Panel -->
+          <div id="batchPanel" class="hidden space-y-3">
+            <label class="block text-xs font-medium" style="color: var(--muted);">每行粘贴一个物品 ID（例如 <span class="mono">minecraft:flint</span>），一键批量生成并加入右侧列表</label>
+            <textarea id="batchInput" rows="7" placeholder="minecraft:flint&#10;minecraft:charcoal&#10;create:shaft&#10;create:brass_hand&#10;farmersdelight:tree_bark"
+              class="input-box w-full px-4 py-3 rounded-2xl mono text-sm resize-y"></textarea>
+            <div class="flex gap-2.5">
+              <button id="runBatchBtn" class="btn-primary flex-1 py-3 rounded-2xl text-sm">⚡ 批量翻译并加入右侧列表</button>
+              <button id="loadSampleBatchBtn" class="btn-ghost px-4 py-3 rounded-2xl text-sm">填入示例</button>
+            </div>
+          </div>
+
+          <!-- Mod JAR Full Chinese Extractor Panel -->
+          <div id="jarPanel" class="hidden space-y-3.5">
+            <div id="jarDropZone" class="rounded-2xl p-5 text-center cursor-pointer transition border-2 border-dashed"
+              style="background: var(--bg); border-color: var(--secondary);">
+              <input id="jarFileInput" type="file" accept=".jar,.zip,.json" multiple class="hidden" />
+              <div class="text-2xl mb-1">📦</div>
+              <div class="text-sm font-semibold">点击选择或拖入模组 <span class="mono">.jar</span> / <span class="mono">.zip</span> / <span class="mono">zh_cn.json</span></div>
+              <div class="text-xs mt-1" style="color: var(--muted);">支持一次多选多个模组 JAR，自动递归解析内置 <span class="mono">zh_cn.json</span>（含嵌套 Jar-in-Jar）并输出全部中文文本</div>
+            </div>
+
+            <!-- Extraction Scope & Output Format Controls -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-xs" style="color: var(--muted);">提取范围:</span>
+                <button data-jar-scope="all" class="jar-scope-btn px-3 py-1 rounded-full text-xs btn-primary">全部中文文本</button>
+                <button data-jar-scope="items" class="jar-scope-btn px-3 py-1 rounded-full text-xs btn-ghost">仅物品/方块/流体</button>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-xs" style="color: var(--muted);">格式:</span>
+                <button data-jar-fmt="dictpack" class="jar-fmt-btn px-2.5 py-1 rounded-full text-xs btn-primary">/dicts 独立包</button>
+                <button data-jar-fmt="lua" class="jar-fmt-btn px-2.5 py-1 rounded-full text-xs btn-ghost">Lua 片段</button>
+                <button data-jar-fmt="kv" class="jar-fmt-btn px-2.5 py-1 rounded-full text-xs btn-ghost">键 = 中文</button>
+                <button data-jar-fmt="cn" class="jar-fmt-btn px-2.5 py-1 rounded-full text-xs btn-ghost">仅纯中文</button>
+                <button data-jar-fmt="json" class="jar-fmt-btn px-2.5 py-1 rounded-full text-xs btn-ghost">JSON</button>
+              </div>
+            </div>
+
+            <!-- Mod Filter Pills + Search -->
+            <div id="jarModFilters" class="flex flex-wrap gap-1.5"></div>
+            <div class="flex gap-2">
+              <input id="jarSearchInput" type="text" placeholder="搜索提取出的中文文本、语言键或模组 ID..."
+                class="input-box flex-1 px-3.5 py-2 rounded-xl text-xs" />
+              <button id="jarClearBtn" class="btn-ghost px-3 py-2 rounded-xl text-xs" style="color: var(--err);">清空</button>
+            </div>
+
+            <!-- Live Extracted Output Preview -->
+            <div class="p-3.5 rounded-2xl space-y-2" style="background: var(--bg);">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-medium" style="color: var(--muted);">提取结果预览 <span id="jarStatsBadge" class="ml-1 px-2 py-0.5 rounded-full mono" style="background: var(--secondary); color: var(--primary);">0 条</span></span>
+                <span id="jarTruncNote" class="text-[11px]" style="color: var(--tertiary);"></span>
+              </div>
+              <pre id="jarOutputPreview" class="mono text-xs overflow-auto max-h-64 whitespace-pre leading-relaxed" style="color: var(--text);">-- 请先选择或拖入模组 .jar 文件，提取出的全部中文文本将显示在这里</pre>
+            </div>
+
+            <div class="flex flex-wrap gap-2">
+              <button id="jarCopyAllBtn" class="btn-primary flex-1 py-2.5 px-4 rounded-2xl text-sm">📋 复制全部中文输出</button>
+              <button id="jarDownloadBtn" class="btn-tonal py-2.5 px-4 rounded-2xl text-sm">⬇ 导出文件</button>
+              <button id="jarPushItemsBtn" class="btn-ghost py-2.5 px-3.5 rounded-2xl text-xs" title="将其中识别到的物品/方块/流体一键导入右侧 ITEM_CN 列表">＋ 物品入右栏</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick Built-in Dictionary Explorer -->
+        <div class="card p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">内置词库速点（共 <span id="dictCount">0</span> 条，支持导入语言包）</h2>
+            <div class="flex items-center gap-2">
+              <input id="langFileInput" type="file" accept=".jar,.zip,.json" multiple class="hidden" />
+              <button id="importLangBtn" class="btn-tonal px-3 py-1 rounded-full text-xs">📂 导入 JAR / zh_cn.json</button>
+            </div>
+          </div>
+          <div id="quickChips" class="flex flex-wrap gap-2"></div>
+        </div>
+      </section>
+
+      <!-- Right Column: Collected Lua Export List -->
+      <section class="lg:col-span-5">
+        <div class="card p-5 flex flex-col h-full space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-semibold">待粘贴词典列表 <span id="listCountBadge" class="ml-1 text-xs px-2 py-0.5 rounded-full" style="background: var(--secondary); color: var(--primary);">0</span></h2>
+              <p class="text-xs" style="color: var(--muted);">直接复制贴进 <span class="mono">factory_dict.lua</span> 的 <span class="mono">ITEM_CN</span> 里</p>
+            </div>
+            <button id="clearListBtn" class="btn-ghost px-3 py-1.5 rounded-full text-xs" style="color: var(--err);">清空</button>
+          </div>
+
+          <!-- Interactive Entry Rows -->
+          <div id="entryList" class="space-y-1.5 max-h-56 overflow-y-auto pr-1"></div>
+
+          <!-- Formatted Lua Output Block -->
+          <div class="flex-1 flex flex-col rounded-2xl p-3.5 space-y-2" style="background: var(--bg);">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium" style="color: var(--muted);">Lua 代码预览</span>
+              <span class="text-xs mono" style="color: var(--tertiary);">UTF-8</span>
+            </div>
+            <pre id="luaOutput" class="mono text-xs overflow-auto flex-1 whitespace-pre leading-relaxed min-h-[140px]" style="color: var(--text);"></pre>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <button id="copyAllBtn" class="btn-primary py-3 rounded-2xl text-sm">📋 复制全部代码行</button>
+            <button id="downloadLuaBtn" class="btn-tonal py-3 rounded-2xl text-sm">⬇ 下载片段 .lua</button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <!-- Workspace 2: Visual Recipe Builder -->
+    <div id="recipeWorkspace" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Left: Visual Station Picker & Dynamic Recipe Form -->
+      <section class="lg:col-span-7 space-y-4">
+        <div class="card p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold">1. 选择加工工位</h2>
+            <span id="stationApiTag" class="mono text-xs px-2.5 py-1 rounded-full" style="background: var(--secondary); color: var(--primary);">M.press</span>
+          </div>
+          <div id="stationGrid" class="grid grid-cols-3 sm:grid-cols-4 gap-2"></div>
+        </div>
+
+        <!-- Imported Mod / Datapack Recipe Library (Just like Dictionary) -->
+        <div class="card p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold">导入模组 / 魔改配方库（已载入 <span id="importedRecCount">0</span> 条）</h2>
+              <p class="text-xs" style="color: var(--muted);">支持直接选 <span class="mono">.jar</span> / <span class="mono">.zip</span> 模组包或 <span class="mono">.json</span> 魔改配方（同时自动读取内含中文语言包）</p>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <input id="recipeImportInput" type="file" accept=".jar,.zip,.json" multiple class="hidden" />
+              <button id="importRecipeBtn" class="btn-primary px-3 py-1.5 rounded-full text-xs">📦 导入 .jar / .json</button>
+              <button id="clearImportedRecBtn" class="btn-ghost px-2.5 py-1.5 rounded-full text-xs" style="color: var(--err);">清空</button>
+            </div>
+          </div>
+          <div class="flex gap-2">
+            <input id="importedRecSearch" type="text" placeholder="搜索已导入配方（中/英文名、ID 或工位，点条目自动填入下方表单）"
+              class="input-box flex-1 px-3.5 py-2 rounded-xl text-xs" />
+          </div>
+          <div id="importedRecList" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+            <div class="sm:col-span-2 text-xs py-3 text-center" style="color: var(--muted);">尚未导入模组包 —— 点右上角「导入 .jar / .json」可从 mods/ 或数据包一键提取配方</div>
+          </div>
+        </div>
+
+        <div class="card p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold">2. 配置配方参数</h2>
+            <button id="fillRecipeSampleBtn" class="btn-ghost px-3 py-1 rounded-full text-xs">填入当前工位示例</button>
+          </div>
+
+          <!-- Common Meta: Name, CN Name, Output ID, Output Count -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs mb-1" style="color: var(--muted);">配方英文名（CC 内部标识）</label>
+              <input id="recName" type="text" placeholder="如 Zinc Sheet" class="input-box w-full px-3.5 py-2.5 rounded-xl mono text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs mb-1" style="color: var(--muted);">配方中文名（同步生成 CN_NAMES）</label>
+              <input id="recCnName" type="text" placeholder="如 锌板（可自动识别）" class="input-box w-full px-3.5 py-2.5 rounded-xl text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs mb-1" style="color: var(--muted);">成品物品 ID</label>
+              <input id="recOutput" type="text" placeholder="如 create:zinc_sheet" class="input-box w-full px-3.5 py-2.5 rounded-xl mono text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs mb-1" style="color: var(--muted);">单次产出数量</label>
+              <input id="recOutCount" type="number" min="1" max="64" value="1" class="input-box w-full px-3.5 py-2.5 rounded-xl mono text-sm" />
+            </div>
+          </div>
+
+          <!-- Dynamic Station-Specific Inputs -->
+          <div id="dynamicRecipeFields" class="space-y-3 pt-2 border-t border-white/5"></div>
+
+          <!-- Live Single Recipe Lua Preview -->
+          <div class="p-4 rounded-2xl space-y-2" style="background: var(--bg);">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium" style="color: var(--muted);">实时配方代码预览</span>
+              <button id="copyOneRecipeBtn" class="btn-tonal px-3 py-1 rounded-full text-xs">复制此配方</button>
+            </div>
+            <pre id="singleRecipePreview" class="mono text-xs overflow-x-auto whitespace-pre leading-relaxed" style="color: var(--primary);"></pre>
+          </div>
+
+          <div class="flex flex-wrap gap-2.5">
+            <button id="addRecipeBtn" class="btn-primary flex-1 py-3 px-5 rounded-2xl text-sm">＋ 加入右侧配方清单</button>
+            <button id="copyAndAddRecipeBtn" class="btn-tonal py-3 px-4 rounded-2xl text-sm">复制并加入</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Collected Recipes Queue & Export -->
+      <section class="lg:col-span-5">
+        <div class="card p-5 flex flex-col h-full space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-semibold">已构建配方清单 <span id="recListBadge" class="ml-1 text-xs px-2 py-0.5 rounded-full" style="background: var(--secondary); color: var(--primary);">0</span></h2>
+              <p class="text-xs" style="color: var(--muted);">直接粘贴到 <span class="mono">factory_recipes.lua</span> 里即可</p>
+            </div>
+            <button id="clearRecListBtn" class="btn-ghost px-3 py-1.5 rounded-full text-xs" style="color: var(--err);">清空</button>
+          </div>
+
+          <div id="recipeQueueList" class="space-y-1.5 max-h-48 overflow-y-auto pr-1"></div>
+
+          <!-- Code Output Tabs: /recipes Pack vs Snippet vs CN_NAMES -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button id="recOutTabPack" class="px-3 py-1 rounded-full text-xs btn-primary">/recipes 独立包</button>
+            <button id="recOutTabLua" class="px-3 py-1 rounded-full text-xs btn-ghost">factory_recipes.lua</button>
+            <button id="recOutTabCn" class="px-3 py-1 rounded-full text-xs btn-ghost">CN_NAMES 对照</button>
+          </div>
+
+          <div class="flex-1 flex flex-col rounded-2xl p-3.5 space-y-2" style="background: var(--bg);">
+            <pre id="recipeBatchOutput" class="mono text-xs overflow-auto flex-1 whitespace-pre leading-relaxed min-h-[160px]" style="color: var(--text);"></pre>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <button id="copyAllRecipesBtn" class="btn-primary py-3 rounded-2xl text-sm">📋 复制全部代码</button>
+            <button id="downloadRecipesBtn" class="btn-tonal py-3 rounded-2xl text-sm">⬇ 导出片段 .lua</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+<script>
+// 内置常用 Minecraft 1.21 + Create (机械动力) + Farmer's Delight + Create: Crafts & Additions 词典
+const BUILTIN_DICT = {
+  // 原版矿石与金属
+  "minecraft:iron_ingot": "铁锭", "minecraft:gold_ingot": "金锭", "minecraft:copper_ingot": "铜锭",
+  "minecraft:netherite_ingot": "下界合金锭", "minecraft:netherite_scrap": "下界合金碎片",
+  "minecraft:raw_iron": "粗铁", "minecraft:raw_gold": "粗金", "minecraft:raw_copper": "粗铜",
+  "minecraft:iron_nugget": "铁粒", "minecraft:gold_nugget": "金粒",
+  "minecraft:iron_block": "铁块", "minecraft:gold_block": "金块", "minecraft:copper_block": "铜块",
+  "minecraft:coal": "煤炭", "minecraft:charcoal": "木炭", "minecraft:coal_block": "煤炭块",
+  "minecraft:diamond": "钻石", "minecraft:emerald": "绿宝石", "minecraft:amethyst_shard": "紫水晶碎片",
+  "minecraft:redstone": "红石粉", "minecraft:redstone_block": "红石块", "minecraft:lapis_lazuli": "青金石",
+  "minecraft:quartz": "下界石英", "minecraft:glowstone_dust": "荧石粉", "minecraft:flint": "燧石",
+  // 原版方块与自然资源
+  "minecraft:stone": "石头", "minecraft:cobblestone": "圆石", "minecraft:smooth_stone": "平滑石头",
+  "minecraft:smooth_stone_slab": "平滑石台阶", "minecraft:stone_bricks": "石砖",
+  "minecraft:andesite": "安山岩", "minecraft:diorite": "闪长岩", "minecraft:granite": "花岗岩",
+  "minecraft:deepslate": "深板岩", "minecraft:cobbled_deepslate": "深板岩圆石", "minecraft:tuff": "凝灰岩",
+  "minecraft:calcite": "方解石", "minecraft:dripstone_block": "滴水石块", "minecraft:basalt": "玄武岩",
+  "minecraft:blackstone": "黑石", "minecraft:obsidian": "黑曜石", "minecraft:crying_obsidian": "哭泣的黑曜石",
+  "minecraft:netherrack": "下界岩", "minecraft:soul_sand": "灵魂沙", "minecraft:soul_soil": "灵魂土",
+  "minecraft:dirt": "泥土", "minecraft:grass_block": "草方块", "minecraft:mud": "泥巴",
+  "minecraft:sand": "沙子", "minecraft:red_sand": "红沙", "minecraft:gravel": "沙砾",
+  "minecraft:clay": "黏土块", "minecraft:clay_ball": "黏土球", "minecraft:brick": "红砖",
+  "minecraft:glass": "玻璃", "minecraft:glass_pane": "玻璃板", "minecraft:ice": "冰", "minecraft:packed_ice": "浮冰",
+  // 木材类
+  "minecraft:oak_log": "橡木原木", "minecraft:stripped_oak_log": "去皮橡木原木", "minecraft:oak_planks": "橡木木板",
+  "minecraft:spruce_log": "云杉原木", "minecraft:stripped_spruce_log": "去皮云杉原木", "minecraft:spruce_planks": "云杉木板",
+  "minecraft:birch_log": "白桦原木", "minecraft:stripped_birch_log": "去皮白桦原木", "minecraft:birch_planks": "白桦木板",
+  "minecraft:jungle_log": "丛林原木", "minecraft:acacia_log": "金合欢原木", "minecraft:dark_oak_log": "深色橡木原木",
+  "minecraft:cherry_log": "樱花原木", "minecraft:mangrove_log": "红树原木", "minecraft:bamboo": "竹子",
+  "minecraft:stick": "木棍", "minecraft:oak_sapling": "橡树树苗", "minecraft:spruce_sapling": "云杉树苗",
+  // 食物、农业与怪物掉落
+  "minecraft:wheat": "小麦", "minecraft:wheat_seeds": "小麦种子", "minecraft:bread": "面包",
+  "minecraft:potato": "马铃薯", "minecraft:baked_potato": "烤马铃薯", "minecraft:carrot": "胡萝卜",
+  "minecraft:apple": "苹果", "minecraft:golden_apple": "金苹果", "minecraft:sugar": "糖", "minecraft:sugar_cane": "甘蔗",
+  "minecraft:egg": "鸡蛋", "minecraft:porkchop": "生猪排", "minecraft:cooked_porkchop": "熟猪排",
+  "minecraft:beef": "生牛肉", "minecraft:cooked_beef": "熟牛排", "minecraft:chicken": "生鸡肉", "minecraft:cooked_chicken": "熟鸡肉",
+  "minecraft:mutton": "生羊肉", "minecraft:cooked_mutton": "熟羊肉", "minecraft:kelp": "海带", "minecraft:dried_kelp": "干海带",
+  "minecraft:bone": "骨头", "minecraft:bone_meal": "骨粉", "minecraft:string": "线", "minecraft:gunpowder": "火药",
+  "minecraft:rotten_flesh": "腐肉", "minecraft:spider_eye": "蜘蛛眼", "minecraft:ender_pearl": "末影珍珠",
+  "minecraft:blaze_rod": "烈焰棒", "minecraft:blaze_powder": "烈焰粉", "minecraft:slime_ball": "黏液球",
+  "minecraft:leather": "皮革", "minecraft:feather": "羽毛", "minecraft:ink_sac": "墨囊", "minecraft:white_wool": "白色羊毛",
+  // 常用工具与功能方块
+  "minecraft:torch": "火把", "minecraft:soul_torch": "灵魂火把", "minecraft:lantern": "灯笼",
+  "minecraft:chest": "箱子", "minecraft:barrel": "木桶", "minecraft:hopper": "漏斗", "minecraft:furnace": "熔炉",
+  "minecraft:bucket": "铁桶", "minecraft:water_bucket": "水桶", "minecraft:lava_bucket": "岩浆桶", "minecraft:milk_bucket": "牛奶桶",
+  "minecraft:paper": "纸", "minecraft:book": "书", "minecraft:compass": "指南针", "minecraft:clock": "时钟",
+  "minecraft:piston": "活塞", "minecraft:sticky_piston": "黏性活塞", "minecraft:observer": "侦测器",
+  "minecraft:repeater": "红石中继器", "minecraft:comparator": "红石比较器", "minecraft:lever": "拉杆",
+  // Create 机械动力
+  "create:andesite_alloy": "安山合金", "create:zinc_ingot": "锌锭", "create:raw_zinc": "粗锌", "create:zinc_nugget": "锌粒",
+  "create:brass_ingot": "黄铜锭", "create:brass_nugget": "黄铜粒", "create:copper_nugget": "铜粒",
+  "create:iron_sheet": "铁板", "create:golden_sheet": "金板", "create:copper_sheet": "铜板", "create:brass_sheet": "黄铜板",
+  "create:sturdy_sheet": "坚固板", "create:andesite_casing": "安山机壳", "create:brass_casing": "黄铜机壳",
+  "create:copper_casing": "铜机壳", "create:railway_casing": "列车机壳",
+  "create:shaft": "传动杆", "create:cogwheel": "齿轮", "create:large_cogwheel": "大齿轮",
+  "create:gearbox": "齿轮箱", "create:vertical_gearbox": "竖直齿轮箱", "create:clutch": "离合器",
+  "create:gearshift": "反转齿轮箱", "create:encased_chain_drive": "链式传动箱", "create:belt_connector": "机械传动带",
+  "create:precision_mechanism": "精密构件", "create:electron_tube": "电子管", "create:rose_quartz": "玫瑰石英",
+  "create:polished_rose_quartz": "磨制玫瑰石英", "create:sand_paper": "砂纸", "create:red_sand_paper": "红砂纸",
+  "create:wrench": "扳手", "create:goggles": "工程师护目镜", "create:brass_hand": "黄铜手部零件",
+  "create:propeller": "扇叶", "create:whisk": "搅拌器", "create:track": "列车轨道",
+  "create:powdered_obsidian": "黑曜石粉", "create:cinder_flour": "余烬面粉", "create:wheat_flour": "面粉",
+  "create:dough": "面团", "create:blaze_cake_base": "烈焰人蛋糕胚", "create:blaze_cake": "烈焰人蛋糕",
+  "create:experience_nugget": "经验颗粒", "create:crushed_raw_iron": "粉碎粗铁", "create:crushed_raw_gold": "粉碎粗金",
+  "create:crushed_raw_copper": "粉碎粗铜", "create:crushed_raw_zinc": "粉碎粗锌",
+  "create:fluid_pipe": "流体管道", "create:mechanical_pump": "动力泵", "create:fluid_tank": "流体储罐",
+  "create:item_vault": "物品保险库", "create:chute": "溜槽", "create:smart_chute": "智能溜槽",
+  "create:andesite_funnel": "安山漏斗", "create:brass_funnel": "黄铜漏斗", "create:depot": "置物台",
+  "create:basin": "工作盆", "create:deployer": "机械手", "create:mechanical_press": "动力压块机",
+  "create:mechanical_mixer": "动力搅拌器", "create:mechanical_saw": "动力锯", "create:crushing_wheel": "粉碎轮",
+  "create:spout": "注液器", "create:encased_fan": "鼓风机", "create:water_wheel": "水车", "create:large_water_wheel": "大型水车",
+  "create:windmill_bearing": "风车轴承", "create:steam_engine": "蒸汽引擎", "create:blaze_burner": "烈焰人燃烧室",
+  // Farmer's Delight & Create Additions & 流体
+  "farmersdelight:tree_bark": "树皮", "farmersdelight:straw": "草秆", "farmersdelight:canvas": "帆布",
+  "farmersdelight:rice": "稻米", "farmersdelight:tomato": "番茄", "farmersdelight:onion": "洋葱", "farmersdelight:cabbage": "卷心菜",
+  "createaddition:copper_wire": "铜线", "createaddition:iron_wire": "铁线", "createaddition:gold_wire": "金线",
+  "createaddition:electrum_ingot": "琥珀金锭", "createaddition:capacitor": "电容", "createaddition:straw": "吸管",
+  "minecraft:water": "水", "minecraft:lava": "岩浆", "minecraft:milk": "牛奶",
+  "create:chocolate": "液态巧克力", "create:honey": "蜂蜜", "create:tea": "茶",
+  "createaddition:bioethanol": "生物乙醇", "createaddition:seed_oil": "植物油",
+  // 浆果、作物、食材、海鲜与自然掉落
+  "minecraft:sweet_berries": "甜浆果", "minecraft:glow_berries": "发光浆果",
+  "minecraft:melon_slice": "西瓜片", "minecraft:melon": "西瓜", "minecraft:melon_seeds": "西瓜种子",
+  "minecraft:pumpkin": "南瓜", "minecraft:carved_pumpkin": "雕刻南瓜", "minecraft:pumpkin_seeds": "南瓜种子",
+  "minecraft:pumpkin_pie": "南瓜派", "minecraft:beetroot": "甜菜根", "minecraft:beetroot_seeds": "甜菜种子",
+  "minecraft:beetroot_soup": "甜菜汤", "minecraft:cocoa_beans": "可可豆", "minecraft:cookie": "曲奇",
+  "minecraft:cake": "蛋糕", "minecraft:honeycomb": "蜜脾", "minecraft:honey_bottle": "蜂蜜瓶", "minecraft:honey_block": "蜂蜜块",
+  "minecraft:cod": "生鳕鱼", "minecraft:cooked_cod": "熟鳕鱼", "minecraft:salmon": "生鲑鱼", "minecraft:cooked_salmon": "熟鲑鱼",
+  "minecraft:tropical_fish": "热带鱼", "minecraft:pufferfish": "河豚", "minecraft:rabbit": "生兔肉", "minecraft:cooked_rabbit": "熟兔肉",
+  "minecraft:brown_mushroom": "棕色蘑菇", "minecraft:red_mushroom": "红色蘑菇", "minecraft:mushroom_stew": "蘑菇煲",
+  "minecraft:moss_block": "苔藓块", "minecraft:moss_carpet": "覆地苔藓", "minecraft:vine": "藤蔓", "minecraft:lily_pad": "睡莲",
+  "minecraft:cactus": "仙人掌", "minecraft:sea_pickle": "海泡菜", "minecraft:seagrass": "海草",
+  // 下界、末地与特殊材料
+  "minecraft:nether_wart": "下界疣", "minecraft:nether_brick": "下界砖", "minecraft:nether_bricks": "下界砖块",
+  "minecraft:magma_block": "岩浆块", "minecraft:magma_cream": "岩浆膏", "minecraft:ghast_tear": "恶魂之泪",
+  "minecraft:phantom_membrane": "幻翼膜", "minecraft:shulker_shell": "潜影壳", "minecraft:nether_star": "下界之星",
+  "minecraft:end_stone": "末地石", "minecraft:chorus_fruit": "紫颂果", "minecraft:popped_chorus_fruit": "爆裂紫颂果",
+  "minecraft:prismarine_shard": "海晶碎片", "minecraft:prismarine_crystals": "海晶砂粒", "minecraft:sponge": "海绵",
+  "minecraft:breeze_rod": "旋风棒", "minecraft:wind_charge": "风弹", "minecraft:copper_bulb": "铜灯",
+  "minecraft:amethyst_block": "紫水晶块", "minecraft:sculk": "幽匿块", "minecraft:echo_shard": "回响碎片",
+  "minecraft:glow_ink_sac": "荧光墨囊", "minecraft:scute": "鳞甲", "minecraft:rabbit_hide": "兔子皮",
+  "minecraft:rabbit_foot": "兔子脚", "minecraft:fermented_spider_eye": "发酵蛛眼", "minecraft:golden_carrot": "金胡萝卜",
+  "minecraft:glistering_melon_slice": "闪烁的西瓜片", "minecraft:experience_bottle": "附魔之瓶",
+  // 更多木材与常见建筑块
+  "minecraft:jungle_planks": "丛林木板", "minecraft:acacia_planks": "金合欢木板", "minecraft:dark_oak_planks": "深色橡木木板",
+  "minecraft:cherry_planks": "樱花木板", "minecraft:mangrove_planks": "红树木板", "minecraft:bamboo_planks": "竹板",
+  "minecraft:crimson_stem": "绯红菌柄", "minecraft:crimson_planks": "绯红木板",
+  "minecraft:warped_stem": "诡异菌柄", "minecraft:warped_planks": "诡异木板",
+  "minecraft:quartz_block": "石英块", "minecraft:terracotta": "陶瓦", "minecraft:sandstone": "砂岩",
+  "minecraft:red_sandstone": "红砂岩", "minecraft:mossy_cobblestone": "苔石", "minecraft:bricks": "红砖块",
+  "minecraft:bookshelf": "书架", "minecraft:crafting_table": "工作台", "minecraft:anvil": "铁砧",
+  "minecraft:enchanting_table": "附魔台", "minecraft:brewing_stand": "酿造台", "minecraft:cauldron": "炼药锅",
+  "minecraft:rail": "铁轨", "minecraft:powered_rail": "动力铁轨", "minecraft:minecart": "矿车",
+  "minecraft:lead": "拴绳", "minecraft:name_tag": "命名牌", "minecraft:saddle": "鞍",
+  "minecraft:glass_bottle": "玻璃瓶", "minecraft:bowl": "碗", "minecraft:flint_and_steel": "打火石",
+  "minecraft:shears": "剪刀", "minecraft:bow": "弓", "minecraft:arrow": "箭", "minecraft:shield": "盾牌"
+};
+
+// 词根兜底翻译（未命中完整词典时拼出参考中文）
+const WORD_HINTS = {
+  iron: "铁", gold: "金", golden: "金", copper: "铜", brass: "黄铜", zinc: "锌", diamond: "钻石",
+  netherite: "下界合金", andesite: "安山", obsidian: "黑曜石", stone: "石", deepslate: "深板岩",
+  oak: "橡木", spruce: "云杉", birch: "白桦", cherry: "樱花", jungle: "丛林", dark: "深色",
+  ingot: "锭", nugget: "粒", sheet: "板", block: "块", ore: "矿石", raw: "粗", crushed: "粉碎",
+  dust: "粉", powdered: "粉", log: "原木", stripped: "去皮", planks: "木板", slab: "台阶",
+  stairs: "楼梯", fence: "栅栏", door: "门", trapdoor: "活板门", button: "按钮",
+  casing: "机壳", gear: "齿轮", cogwheel: "齿轮", shaft: "传动杆", wire: "线", rod: "棒",
+  cooked: "熟", baked: "烤", bucket: "桶", bottle: "瓶", seeds: "种子", sapling: "树苗",
+  leaves: "树叶", glass: "玻璃", brick: "砖", bricks: "砖块", wool: "羊毛", dye: "染料",
+  sword: "剑", pickaxe: "镐", axe: "斧", shovel: "锹", hoe: "锄", helmet: "头盔", chestplate: "胸甲",
+  sweet: "甜", berries: "浆果", berry: "浆果", glow: "发光", glowing: "发光", melon: "西瓜", pumpkin: "南瓜",
+  honey: "蜂蜜", slime: "黏液", ender: "末影", nether: "下界", soul: "灵魂", quartz: "石英", prismarine: "海晶",
+  bamboo: "竹", mangrove: "红树", crimson: "绯红", warped: "诡异", moss: "苔藓", mossy: "苔藓",
+  mushroom: "蘑菇", fish: "鱼", cod: "鳕鱼", salmon: "鲑鱼", porkchop: "猪排", beef: "牛肉",
+  mutton: "羊肉", chicken: "鸡肉", rabbit: "兔肉", soup: "汤", stew: "煲", pie: "派", cake: "蛋糕",
+  cookie: "曲奇", slice: "片", knife: "刀", crate: "板条箱", bag: "袋", seed: "种子", sauce: "酱",
+  red: "红", blue: "蓝", green: "绿", yellow: "黄", white: "白", black: "黑", orange: "橙",
+  purple: "紫", pink: "粉", cyan: "青", gray: "灰", brown: "棕", light: "浅",
+  polished: "磨制", cut: "切制", smooth: "平滑", chiseled: "雕纹", cracked: "裂纹",
+  carpet: "地毯", wall: "墙", pane: "板", lamp: "灯", lantern: "灯笼", chest: "箱子", barrel: "木桶",
+  pipe: "管道", tank: "储罐", funnel: "漏斗", chute: "溜槽", belt: "传送带", wheel: "轮"
+};
+
+let entries = [
+  { id: "minecraft:flint", cn: "燧石" },
+  { id: "create:shaft", cn: "传动杆" }
+];
+let currentMode = "single";
+
+const idInput = document.getElementById("idInput");
+const cnInput = document.getElementById("cnInput");
+const padWidthInput = document.getElementById("padWidthInput");
+const singlePreview = document.getElementById("singlePreview");
+const matchBadge = document.getElementById("matchBadge");
+const suggestionsBox = document.getElementById("suggestionsBox");
+const entryList = document.getElementById("entryList");
+const luaOutput = document.getElementById("luaOutput");
+const listCountBadge = document.getElementById("listCountBadge");
+const toastEl = document.getElementById("toast");
+
+document.getElementById("dictCount").textContent = Object.keys(BUILTIN_DICT).length;
+
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1800);
+}
+
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => showToast("已复制到剪贴板")).catch(() => fallbackCopy(text));
+  } else {
+    fallbackCopy(text);
+  }
+}
+
+function fallbackCopy(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); showToast("已复制到剪贴板"); } catch (e) {}
+  document.body.removeChild(ta);
+}
+
+function normalizeId(raw) {
+  const s = (raw || "").trim().replace(/^["'\[]+|["'\],]+$/g, "");
+  if (!s) return "";
+  if (s.includes(":")) return s;
+  if (BUILTIN_DICT["minecraft:" + s]) return "minecraft:" + s;
+  if (BUILTIN_DICT["create:" + s]) return "create:" + s;
+  return "minecraft:" + s;
+}
+
+function lookupCn(id) {
+  if (!id) return { cn: "", type: "empty" };
+  if (BUILTIN_DICT[id]) return { cn: BUILTIN_DICT[id], type: "exact" };
+  const path = id.includes(":") ? id.split(":")[1] : id;
+  const parts = path.split("_").filter(Boolean);
+  const translated = parts.map(p => WORD_HINTS[p] || null);
+  if (translated.some(Boolean)) {
+    return { cn: parts.map((p, i) => translated[i] || p).join(""), type: "guess" };
+  }
+  return { cn: path.replace(/_/g, " "), type: "none" };
+}
+
+function formatLuaLine(id, cn) {
+  const pad = Math.max(16, Math.min(50, parseInt(padWidthInput.value, 10) || 32));
+  const key = `["${id}"]`;
+  const spaces = Math.max(1, pad - key.length);
+  return `    ${key}${" ".repeat(spaces)}= "${cn}",`;
+}
+
+function updateSinglePreview(autoFillCn) {
+  const id = normalizeId(idInput.value);
+  if (autoFillCn) {
+    const res = lookupCn(id);
+    cnInput.value = res.cn;
+    if (res.type === "exact") {
+      matchBadge.textContent = "✓ 词库精准匹配";
+      matchBadge.style.background = "var(--secondary)";
+      matchBadge.style.color = "var(--primary)";
+    } else if (res.type === "guess") {
+      matchBadge.textContent = "✦ 词根智能猜测（可微调）";
+      matchBadge.style.background = "var(--surface-high)";
+      matchBadge.style.color = "var(--warn)";
+    } else if (id) {
+      matchBadge.textContent = "待手动输入中文";
+      matchBadge.style.background = "var(--surface-high)";
+      matchBadge.style.color = "var(--muted)";
+    } else {
+      matchBadge.textContent = "";
+    }
+  }
+  const cn = cnInput.value.trim() || "请填中文";
+  singlePreview.textContent = id ? formatLuaLine(id, cn) : "-- 请在上方输入物品 ID";
+  renderSuggestions(idInput.value.trim().toLowerCase());
+}
+
+function renderSuggestions(query) {
+  suggestionsBox.innerHTML = "";
+  if (!query || query.length < 2) return;
+  const matches = Object.entries(BUILTIN_DICT)
+    .filter(([k, v]) => k.includes(query) || v.includes(query))
+    .slice(0, 6);
+  matches.forEach(([k, v]) => {
+    const btn = document.createElement("button");
+    btn.className = "px-2.5 py-1 rounded-full text-xs surface-high hover:brightness-125 flex items-center gap-1.5";
+    btn.innerHTML = `<span class="mono" style="color: var(--tertiary);">${k}</span><span>${v}</span>`;
+    btn.addEventListener("click", () => {
+      idInput.value = k;
+      updateSinglePreview(true);
+    });
+    suggestionsBox.appendChild(btn);
+  });
+}
+
+function addEntry(id, cn) {
+  if (!id) return false;
+  const cleanCn = (cn || "").trim() || lookupCn(id).cn;
+  const existing = entries.find(e => e.id === id);
+  if (existing) {
+    existing.cn = cleanCn;
+  } else {
+    entries.push({ id, cn: cleanCn });
+  }
+  renderList();
+  return true;
+}
+
+function renderList() {
+  listCountBadge.textContent = entries.length;
+  entryList.innerHTML = "";
+  if (entries.length === 0) {
+    entryList.innerHTML = `<div class="text-xs py-6 text-center" style="color: var(--muted);">暂无条目，从左侧添加后会显示在这里</div>`;
+    luaOutput.textContent = "-- 暂无生成内容";
+    return;
+  }
+  entries.forEach((item, idx) => {
+    const row = document.createElement("div");
+    row.className = "flex items-center justify-between gap-2 px-3 py-2 rounded-xl surface-high text-xs";
+    row.innerHTML = `
+      <div class="truncate flex items-center gap-2 min-w-0">
+        <span class="mono truncate" style="color: var(--tertiary);">${item.id}</span>
+        <span class="shrink-0 font-medium">${item.cn}</span>
+      </div>
+      <button data-del="${idx}" class="shrink-0 px-2 py-0.5 rounded-lg hover:brightness-125" style="color: var(--err);">✕</button>
+    `;
+    row.querySelector("[data-del]").addEventListener("click", () => {
+      entries.splice(idx, 1);
+      renderList();
+    });
+    entryList.appendChild(row);
+  });
+  luaOutput.textContent = entries.map(e => formatLuaLine(e.id, e.cn)).join("\n");
+}
+
+// Quick showcase chips
+const QUICK_SAMPLES = [
+  "minecraft:flint", "minecraft:charcoal", "minecraft:ender_pearl", "minecraft:blaze_rod",
+  "create:brass_hand", "create:fluid_pipe", "create:steam_engine", "farmersdelight:tree_bark"
+];
+const quickChips = document.getElementById("quickChips");
+QUICK_SAMPLES.forEach(k => {
+  const b = document.createElement("button");
+  b.className = "px-3 py-1.5 rounded-full text-xs surface-high hover:brightness-125 flex items-center gap-1.5";
+  b.innerHTML = `<span class="mono" style="color: var(--primary);">${k.split(":")[1]}</span><span style="color: var(--muted);">${BUILTIN_DICT[k]}</span>`;
+  b.addEventListener("click", () => {
+    if (currentMode !== "single") switchMode("single");
+    idInput.value = k;
+    updateSinglePreview(true);
+  });
+  quickChips.appendChild(b);
+});
+
+function switchMode(mode) {
+  currentMode = mode;
+  const map = {
+    single: [document.getElementById("modeSingleBtn"), document.getElementById("singlePanel")],
+    batch:  [document.getElementById("modeBatchBtn"),  document.getElementById("batchPanel")],
+    jar:    [document.getElementById("modeJarBtn"),    document.getElementById("jarPanel")]
+  };
+  Object.entries(map).forEach(([k, [btn, panel]]) => {
+    const act = k === mode;
+    btn.className = "px-3.5 py-1.5 rounded-full text-sm " + (act ? "btn-primary" : "btn-ghost");
+    panel.classList.toggle("hidden", !act);
+  });
+}
+
+// Theme buttons
+function setTheme(name) {
+  document.documentElement.setAttribute("data-theme", name === "sage" ? "" : name);
+  document.querySelectorAll(".theme-pill").forEach(btn => {
+    const act = btn.getAttribute("data-theme-btn") === name;
+    btn.style.background = act ? "var(--primary)" : "transparent";
+    btn.style.color = act ? "var(--on-primary)" : "var(--muted)";
+  });
+}
+document.querySelectorAll(".theme-pill").forEach(btn => {
+  btn.addEventListener("click", () => setTheme(btn.getAttribute("data-theme-btn")));
+});
+
+// Event Listeners
+idInput.addEventListener("input", () => updateSinglePreview(true));
+cnInput.addEventListener("input", () => updateSinglePreview(false));
+padWidthInput.addEventListener("input", () => { updateSinglePreview(false); renderList(); if (typeof renderJarExtractor === "function") renderJarExtractor(); });
+
+idInput.addEventListener("keydown", e => {
+  if (e.key === "Enter") {
+    const id = normalizeId(idInput.value);
+    if (addEntry(id, cnInput.value)) showToast("已加入列表: " + id);
+  }
+});
+cnInput.addEventListener("keydown", e => {
+  if (e.key === "Enter") {
+    const id = normalizeId(idInput.value);
+    if (addEntry(id, cnInput.value)) showToast("已加入列表: " + id);
+  }
+});
+
+document.getElementById("clearIdBtn").addEventListener("click", () => {
+  idInput.value = "";
+  cnInput.value = "";
+  updateSinglePreview(true);
+  idInput.focus();
+});
+
+document.querySelectorAll(".ns-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const ns = btn.getAttribute("data-ns");
+    const cur = idInput.value.trim();
+    const bare = cur.includes(":") ? cur.split(":")[1] : cur;
+    idInput.value = ns + bare;
+    updateSinglePreview(true);
+    idInput.focus();
+  });
+});
+
+document.getElementById("copySingleBtn").addEventListener("click", () => {
+  const id = normalizeId(idInput.value);
+  if (!id) return showToast("请先输入物品 ID");
+  copyText(formatLuaLine(id, cnInput.value.trim() || lookupCn(id).cn));
+});
+
+document.getElementById("addToListBtn").addEventListener("click", () => {
+  const id = normalizeId(idInput.value);
+  if (!id) return showToast("请先输入物品 ID");
+  addEntry(id, cnInput.value);
+  showToast("已加入列表");
+});
+
+document.getElementById("copyAndAddBtn").addEventListener("click", () => {
+  const id = normalizeId(idInput.value);
+  if (!id) return showToast("请先输入物品 ID");
+  const cn = cnInput.value.trim() || lookupCn(id).cn;
+  addEntry(id, cn);
+  copyText(formatLuaLine(id, cn));
+});
+
+document.getElementById("modeSingleBtn").addEventListener("click", () => switchMode("single"));
+document.getElementById("modeBatchBtn").addEventListener("click", () => switchMode("batch"));
+document.getElementById("modeJarBtn").addEventListener("click", () => switchMode("jar"));
+
+document.getElementById("loadSampleBatchBtn").addEventListener("click", () => {
+  document.getElementById("batchInput").value = [
+    "minecraft:flint",
+    "minecraft:charcoal",
+    "minecraft:ender_pearl",
+    "create:brass_hand",
+    "create:steam_engine",
+    "farmersdelight:tree_bark"
+  ].join("\n");
+});
+
+document.getElementById("runBatchBtn").addEventListener("click", () => {
+  const raw = document.getElementById("batchInput").value;
+  const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (!lines.length) return showToast("请先粘贴至少一行物品 ID");
+  let added = 0;
+  lines.forEach(line => {
+    const id = normalizeId(line);
+    if (id) {
+      addEntry(id, lookupCn(id).cn);
+      added++;
+    }
+  });
+  showToast(`已批量转换 ${added} 条`);
+});
+
+document.getElementById("clearListBtn").addEventListener("click", () => {
+  entries = [];
+  renderList();
+  showToast("列表已清空");
+});
+
+document.getElementById("copyAllBtn").addEventListener("click", () => {
+  if (!entries.length) return showToast("列表为空");
+  copyText(luaOutput.textContent);
+});
+
+document.getElementById("downloadLuaBtn").addEventListener("click", () => {
+  if (!entries.length) return showToast("列表为空");
+  const blob = new Blob([luaOutput.textContent + "\n"], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "item_cn_snippet.lua";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast("已导出 item_cn_snippet.lua");
+});
+
+// 支持导入 Minecraft / 模组 zh_cn.json 语言包并持久化到浏览器缓存
+function loadSavedCustomDict() {
+  try {
+    const raw = localStorage.getItem("cc_factory_custom_dict");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        Object.assign(BUILTIN_DICT, parsed);
+      }
+    }
+  } catch (e) {}
+  document.getElementById("dictCount").textContent = Object.keys(BUILTIN_DICT).length;
+}
+
+// ============================================================
+// 模组 JAR / ZIP / zh_cn.json 全量中文文本提取引擎
+// ============================================================
+let jarEntries = []; // { mod, key, itemId, cn, source }
+let jarScope = "all"; // "all" | "items"
+let jarFormat = "dictpack"; // "dictpack" | "lua" | "kv" | "cn" | "json"
+let jarActiveMod = "ALL";
+
+function escapeLuaStr(s) {
+  return String(s)
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, "")
+    .replace(/\n/g, "\\n");
+}
+
+function parseLangJsonToEntries(text, modHint, sourceName, customStore) {
+  let clean = text.replace(/^\uFEFF/, "");
+  const json = JSON.parse(clean);
+  let totalAdded = 0;
+  let dictAdded = 0;
+  for (const [k, v] of Object.entries(json)) {
+    if (typeof v !== "string" || !v.trim()) continue;
+    const m = k.match(/^(?:item|block|fluid|fluid_type)\.([a-z0-9_.-]+)\.([a-z0-9_./-]+)$/);
+    let itemId = null;
+    let mod = modHint || "unknown";
+    if (m) {
+      mod = m[1];
+      itemId = `${m[1]}:${m[2]}`;
+      BUILTIN_DICT[itemId] = v;
+      if (customStore) customStore[itemId] = v;
+      dictAdded++;
+    } else if (!modHint) {
+      const parts = k.split(".");
+      if (parts.length >= 2 && /^[a-z0-9_-]+$/.test(parts[1])) mod = parts[1];
+    }
+    jarEntries.push({ mod, key: k, itemId, cn: v, source: sourceName });
+    totalAdded++;
+  }
+  return { totalAdded, dictAdded };
+}
+
+async function scanZipForChineseLang(zipObj, sourceName, customStore, depth = 0) {
+  let totalAdded = 0;
+  let dictAdded = 0;
+  const filesArr = Object.values(zipObj.files);
+  const zhCnMods = new Set();
+  const zhTwFiles = [];
+
+  for (const zf of filesArr) {
+    if (zf.dir) continue;
+    const p = zf.name.replace(/\\/g, "/");
+    const mCn = p.match(/^assets\/([^/]+)\/lang\/zh_cn\.json$/i);
+    if (mCn) {
+      zhCnMods.add(mCn[1]);
+      try {
+        const res = parseLangJsonToEntries(await zf.async("string"), mCn[1], sourceName, customStore);
+        totalAdded += res.totalAdded;
+        dictAdded += res.dictAdded;
+      } catch (err) {}
+    } else {
+      const mTw = p.match(/^assets\/([^/]+)\/lang\/zh_tw\.json$/i);
+      if (mTw) zhTwFiles.push({ mod: mTw[1], zf });
+    }
+  }
+
+  // 若某个模组没有 zh_cn.json，自动兜底读取 zh_tw.json
+  for (const item of zhTwFiles) {
+    if (!zhCnMods.has(item.mod)) {
+      try {
+        const res = parseLangJsonToEntries(await item.zf.async("string"), item.mod, sourceName, customStore);
+        totalAdded += res.totalAdded;
+        dictAdded += res.dictAdded;
+      } catch (err) {}
+    }
+  }
+
+  // 支持 NeoForge / Fabric 嵌套 Jar-in-Jar (META-INF/jarjar/*.jar 或 META-INF/jars/*.jar)
+  if (depth < 1 && typeof JSZip !== "undefined") {
+    for (const zf of filesArr) {
+      if (zf.dir) continue;
+      const p = zf.name.replace(/\\/g, "/");
+      if (/^META-INF\/(?:jarjar|jars)\/.*\.jar$/i.test(p)) {
+        try {
+          const innerBuf = await zf.async("arraybuffer");
+          const innerZip = await JSZip.loadAsync(innerBuf);
+          const innerRes = await scanZipForChineseLang(innerZip, p.split("/").pop(), customStore, depth + 1);
+          totalAdded += innerRes.totalAdded;
+          dictAdded += innerRes.dictAdded;
+        } catch (err) {}
+      }
+    }
+  }
+  return { totalAdded, dictAdded };
+}
+
+function getFilteredJarEntries() {
+  const q = (document.getElementById("jarSearchInput").value || "").trim().toLowerCase();
+  const seen = new Set();
+  const out = [];
+  for (const e of jarEntries) {
+    if (jarScope === "items" && !e.itemId) continue;
+    if (jarActiveMod !== "ALL" && e.mod !== jarActiveMod) continue;
+    if (q) {
+      const hit = e.cn.toLowerCase().includes(q) ||
+        e.key.toLowerCase().includes(q) ||
+        (e.itemId && e.itemId.toLowerCase().includes(q)) ||
+        e.mod.toLowerCase().includes(q);
+      if (!hit) continue;
+    }
+    const dedupKey = jarScope === "items" ? e.itemId : e.key;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    out.push(e);
+  }
+  return out;
+}
+
+function buildJarOutputString(list) {
+  if (!list.length) return "";
+  if (jarFormat === "json") {
+    const obj = {};
+    list.forEach(e => {
+      const k = (jarScope === "items" && e.itemId) ? e.itemId : e.key;
+      obj[k] = e.cn;
+    });
+    return JSON.stringify(obj, null, 2);
+  }
+  if (jarFormat === "cn") {
+    return list.map(e => e.cn).join("\n");
+  }
+  if (jarFormat === "kv") {
+    return list.map(e => {
+      const k = (jarScope === "items" && e.itemId) ? e.itemId : e.key;
+      return `${k} = ${e.cn}`;
+    }).join("\n");
+  }
+  // lua / dictpack
+  const pad = Math.max(16, Math.min(50, parseInt(padWidthInput.value, 10) || 32));
+  const body = list.map(e => {
+    const k = (jarScope === "items" && e.itemId) ? e.itemId : (e.itemId || e.key);
+    const keyStr = `["${escapeLuaStr(k)}"]`;
+    const spaces = Math.max(1, pad - keyStr.length);
+    return `    ${keyStr}${" ".repeat(spaces)}= "${escapeLuaStr(e.cn)}",`;
+  }).join("\n");
+  if (jarFormat === "dictpack") {
+    const modTitle = jarActiveMod === "ALL" ? "Mod Language Pack" : jarActiveMod;
+    return `-- ============================================================\n-- 独立模组汉化包 (${modTitle}) · 共 ${list.length} 条\n-- 用法：直接放入 CC 电脑的 /dicts/ 文件夹，在大屏点「刷新」自动加载！\n-- ============================================================\nreturn {\n${body}\n}`;
+  }
+  return body;
+}
+
+function renderJarModFilters() {
+  const box = document.getElementById("jarModFilters");
+  box.innerHTML = "";
+  if (!jarEntries.length) return;
+  const modCounts = new Map();
+  jarEntries.forEach(e => {
+    if (jarScope === "items" && !e.itemId) return;
+    modCounts.set(e.mod, (modCounts.get(e.mod) || 0) + 1);
+  });
+  const mods = Array.from(modCounts.entries()).sort((a, b) => b[1] - a[1]);
+  if (jarActiveMod !== "ALL" && !modCounts.has(jarActiveMod)) jarActiveMod = "ALL";
+
+  const makePill = (id, label) => {
+    const act = jarActiveMod === id;
+    const b = document.createElement("button");
+    b.className = "px-2.5 py-1 rounded-full text-xs mono " + (act ? "btn-primary" : "btn-ghost");
+    b.textContent = label;
+    b.addEventListener("click", () => {
+      jarActiveMod = id;
+      renderJarExtractor();
+    });
+    box.appendChild(b);
+  };
+
+  makePill("ALL", `全部 (${mods.reduce((s, x) => s + x[1], 0)})`);
+  mods.slice(0, 12).forEach(([m, c]) => makePill(m, `${m} (${c})`));
+}
+
+function renderJarExtractor() {
+  renderJarModFilters();
+  const list = getFilteredJarEntries();
+  const statsBadge = document.getElementById("jarStatsBadge");
+  const truncNote = document.getElementById("jarTruncNote");
+  const preview = document.getElementById("jarOutputPreview");
+  statsBadge.textContent = `${list.length} 条`;
+
+  if (!jarEntries.length) {
+    truncNote.textContent = "";
+    preview.textContent = "-- 请先选择或拖入模组 .jar 文件，提取出的全部中文文本将显示在这里";
+    return;
+  }
+  if (!list.length) {
+    truncNote.textContent = "";
+    preview.textContent = "-- 当前筛选条件下没有匹配的中文条目";
+    return;
+  }
+
+  const MAX_PREVIEW = 300;
+  if (list.length > MAX_PREVIEW) {
+    preview.textContent = buildJarOutputString(list.slice(0, MAX_PREVIEW)) + `\n\n-- ... 预览已截断（共 ${list.length} 条），点击下方「复制」或「导出文件」可获取完整全部内容`;
+    truncNote.textContent = `预览前 ${MAX_PREVIEW} / ${list.length} 条`;
+  } else {
+    preview.textContent = buildJarOutputString(list);
+    truncNote.textContent = `完整显示`;
+  }
+}
+
+async function handleLangOrJarFiles(files, switchToJarTab) {
+  if (!files || !files.length) return;
+  let totalAll = 0;
+  let totalDict = 0;
+  let customStore = {};
+  try { customStore = JSON.parse(localStorage.getItem("cc_factory_custom_dict") || "{}"); } catch (err) {}
+
+  showToast(`正在解析 ${files.length} 个文件...`);
+  for (const file of files) {
+    const fname = file.name.toLowerCase();
+    if (fname.endsWith(".json")) {
+      try {
+        const modGuess = file.name.replace(/\.json$/i, "");
+        const res = parseLangJsonToEntries(await file.text(), modGuess === "zh_cn" ? "" : modGuess, file.name, customStore);
+        totalAll += res.totalAdded;
+        totalDict += res.dictAdded;
+      } catch (err) {
+        showToast("JSON 解析失败: " + file.name);
+      }
+    } else if (fname.endsWith(".jar") || fname.endsWith(".zip")) {
+      if (typeof JSZip === "undefined") {
+        showToast("JSZip 未加载，无法解压 JAR");
+        continue;
+      }
+      try {
+        const zip = await JSZip.loadAsync(file);
+        const res = await scanZipForChineseLang(zip, file.name, customStore, 0);
+        totalAll += res.totalAdded;
+        totalDict += res.dictAdded;
+      } catch (err) {
+        showToast("解压失败: " + file.name);
+      }
+    }
+  }
+
+  try { localStorage.setItem("cc_factory_custom_dict", JSON.stringify(customStore)); } catch (err) {}
+  document.getElementById("dictCount").textContent = Object.keys(BUILTIN_DICT).length;
+  updateSinglePreview(true);
+  if (switchToJarTab || totalAll > 0) {
+    if (switchToJarTab) switchMode("jar");
+    renderJarExtractor();
+  }
+  if (totalAll > 0) {
+    showToast(`提取成功：共 ${totalAll} 条中文文本（含 ${totalDict} 条物品/方块译名）`);
+  } else {
+    showToast("未在文件中找到 zh_cn.json 中文语言包");
+  }
+}
+
+const langFileInput = document.getElementById("langFileInput");
+document.getElementById("importLangBtn").addEventListener("click", () => langFileInput.click());
+langFileInput.addEventListener("change", async (e) => {
+  const files = Array.from(e.target.files || []);
+  const hasJar = files.some(f => /\.(jar|zip)$/i.test(f.name));
+  await handleLangOrJarFiles(files, hasJar);
+  langFileInput.value = "";
+});
+
+const jarFileInput = document.getElementById("jarFileInput");
+const jarDropZone = document.getElementById("jarDropZone");
+jarDropZone.addEventListener("click", () => jarFileInput.click());
+jarDropZone.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  jarDropZone.style.borderColor = "var(--primary)";
+});
+jarDropZone.addEventListener("dragleave", () => {
+  jarDropZone.style.borderColor = "var(--secondary)";
+});
+jarDropZone.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  jarDropZone.style.borderColor = "var(--secondary)";
+  const files = Array.from(e.dataTransfer.files || []);
+  await handleLangOrJarFiles(files, true);
+});
+jarFileInput.addEventListener("change", async (e) => {
+  const files = Array.from(e.target.files || []);
+  await handleLangOrJarFiles(files, true);
+  jarFileInput.value = "";
+});
+
+document.querySelectorAll(".jar-scope-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    jarScope = btn.getAttribute("data-jar-scope");
+    document.querySelectorAll(".jar-scope-btn").forEach(b => {
+      const act = b.getAttribute("data-jar-scope") === jarScope;
+      b.className = "jar-scope-btn px-3 py-1 rounded-full text-xs " + (act ? "btn-primary" : "btn-ghost");
+    });
+    renderJarExtractor();
+  });
+});
+
+document.querySelectorAll(".jar-fmt-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    jarFormat = btn.getAttribute("data-jar-fmt");
+    document.querySelectorAll(".jar-fmt-btn").forEach(b => {
+      const act = b.getAttribute("data-jar-fmt") === jarFormat;
+      b.className = "jar-fmt-btn px-2.5 py-1 rounded-full text-xs " + (act ? "btn-primary" : "btn-ghost");
+    });
+    renderJarExtractor();
+  });
+});
+
+document.getElementById("jarSearchInput").addEventListener("input", renderJarExtractor);
+document.getElementById("jarClearBtn").addEventListener("click", () => {
+  jarEntries = [];
+  jarActiveMod = "ALL";
+  document.getElementById("jarSearchInput").value = "";
+  renderJarExtractor();
+  showToast("已清空 JAR 提取结果");
+});
+
+document.getElementById("jarCopyAllBtn").addEventListener("click", () => {
+  const list = getFilteredJarEntries();
+  if (!list.length) return showToast("暂无可复制的内容，请先导入模组 JAR");
+  copyText(buildJarOutputString(list));
+  showToast(`已复制全部 ${list.length} 条中文输出`);
+});
+
+document.getElementById("jarDownloadBtn").addEventListener("click", () => {
+  const list = getFilteredJarEntries();
+  if (!list.length) return showToast("暂无可导出的内容，请先导入模组 JAR");
+  const content = buildJarOutputString(list) + "\n";
+  const ext = (jarFormat === "lua" || jarFormat === "dictpack") ? "lua" : (jarFormat === "json" ? "json" : "txt");
+  const prefix = jarActiveMod === "ALL" ? "mod_dict" : jarActiveMod;
+  const fname = jarFormat === "dictpack" ? `${prefix}.lua` : `${prefix}_${jarScope}.${ext}`;
+  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fname;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast(`已导出 ${list.length} 条 (${a.download})`);
+});
+
+document.getElementById("jarPushItemsBtn").addEventListener("click", () => {
+  const list = getFilteredJarEntries().filter(e => e.itemId);
+  if (!list.length) return showToast("当前筛选结果中没有物品/方块/流体条目");
+  let added = 0;
+  list.forEach(e => {
+    const existing = entries.find(x => x.id === e.itemId);
+    if (existing) existing.cn = e.cn;
+    else entries.push({ id: e.itemId, cn: e.cn });
+    added++;
+  });
+  renderList();
+  showToast(`已将 ${added} 条物品译名加入右侧待粘贴列表`);
+});
+
+// ============================================================
+// 图形化配方构建器（支持全部 12 种机械动力工位 + 序列装配可视化步骤）
+// ============================================================
+const STATIONS = [
+  { id: "press",    api: "M.press",    icon: "⬇", name: "压板机",   group: "simple",   sample: { name: "Zinc Sheet", cn: "锌板", input: "create:zinc_ingot", output: "create:zinc_sheet", outCount: 1 } },
+  { id: "deploy",   api: "M.deploy",   icon: "✋", name: "机械手",   group: "deploy",   sample: { name: "Train Casing", cn: "列车机壳", base: "create:brass_casing", held: "create:sturdy_sheet", output: "create:railway_casing", outCount: 1 } },
+  { id: "spout",    api: "M.spout",    icon: "💧", name: "注液器",   group: "spout",    sample: { name: "Mud", cn: "泥巴", input: "minecraft:dirt", output: "minecraft:mud", fluid: "minecraft:water", amount: 250, outCount: 1 } },
+  { id: "mix",      api: "M.mix",      icon: "🌀", name: "搅拌盆",   group: "basin",    sample: { name: "Andesite Alloy", cn: "安山合金", output: "create:andesite_alloy", outCount: 1, heat: "", inputs: [["minecraft:andesite", 1], ["minecraft:iron_nugget", 1]], fluids: [] } },
+  { id: "compact",  api: "M.compact",  icon: "🗜", name: "辊压盆",   group: "basin",    sample: { name: "Andesite", cn: "安山岩", output: "minecraft:andesite", outCount: 1, heat: "heated", inputs: [["minecraft:flint", 2], ["minecraft:gravel", 1]], fluids: [["minecraft:lava", 100]] } },
+  { id: "wash",     api: "M.wash",     icon: "🌊", name: "鼓风水洗", group: "simple",   sample: { name: "Flint", cn: "燧石", input: "minecraft:gravel", output: "minecraft:flint", outCount: 1 } },
+  { id: "smelt",    api: "M.smelt",    icon: "🔥", name: "鼓风熔炼", group: "simple",   sample: { name: "Glass", cn: "玻璃", input: "minecraft:sand", output: "minecraft:glass", outCount: 1 } },
+  { id: "smoke",    api: "M.smoke",    icon: "💨", name: "鼓风烟熏", group: "simple",   sample: { name: "Steak", cn: "熟牛排", input: "minecraft:beef", output: "minecraft:cooked_beef", outCount: 1 } },
+  { id: "haunt",    api: "M.haunt",    icon: "👻", name: "鼓风缠魂", group: "simple",   sample: { name: "Soul Torch", cn: "灵魂火把", input: "minecraft:torch", output: "minecraft:soul_torch", outCount: 1 } },
+  { id: "crush",    api: "M.crush",    icon: "⚙", name: "粉碎轮",   group: "simple",   sample: { name: "Wheat Flour", cn: "面粉", input: "minecraft:wheat", output: "create:wheat_flour", outCount: 1 } },
+  { id: "saw",      api: "M.saw",      icon: "🪚", name: "动力锯",   group: "simple",   sample: { name: "Spruce Planks", cn: "云杉木板", input: "minecraft:stripped_spruce_log", output: "minecraft:spruce_planks", outCount: 6 } },
+  { id: "sequence", api: "M.sequence", icon: "🔁", name: "序列装配", group: "sequence", sample: { name: "Sturdy Sheet", cn: "坚固板", base: "create:powdered_obsidian", output: "create:sturdy_sheet", incomplete: "create:unprocessed_obsidian_sheet", outCount: 1, loops: 1, steps: [{ type: "spout", fluid: "minecraft:lava", amount: 500 }, { type: "press" }, { type: "press" }] } },
+  { id: "craft",    api: "M.craft",    icon: "🧩", name: "5×5 动力合成", group: "craft",    sample: { name: "Crushing Wheel", cn: "粉碎轮", output: "create:crushing_wheel", outCount: 2, grid: [
+    [null,"create:andesite_alloy","create:andesite_alloy","create:andesite_alloy",null],
+    ["create:andesite_alloy","minecraft:oak_planks","minecraft:oak_planks","minecraft:oak_planks","create:andesite_alloy"],
+    ["create:andesite_alloy","minecraft:oak_planks","minecraft:stone","minecraft:oak_planks","create:andesite_alloy"],
+    ["create:andesite_alloy","minecraft:oak_planks","minecraft:oak_planks","minecraft:oak_planks","create:andesite_alloy"],
+    [null,"create:andesite_alloy","create:andesite_alloy","create:andesite_alloy",null]
+  ] } }
+];
+
+let activeStation = "press";
+let recOutMode = "pack"; // "pack" | "lua" | "cn"
+let recipeQueue = [];
+let rState = {
+  input: "create:zinc_ingot",
+  base: "create:brass_casing",
+  held: "create:sturdy_sheet",
+  fluid: "minecraft:water",
+  amount: 250,
+  heat: "",
+  basinInputs: [["minecraft:andesite", 1], ["minecraft:iron_nugget", 1]],
+  basinFluids: [],
+  seqBase: "create:powdered_obsidian",
+  seqIncomplete: "create:unprocessed_obsidian_sheet",
+  seqLoops: 1,
+  seqSteps: [{ type: "spout", fluid: "minecraft:lava", amount: 500 }, { type: "press" }, { type: "press" }],
+  craftBrush: "create:andesite_alloy",
+  craftGrid: [
+    [null,"create:andesite_alloy","create:andesite_alloy","create:andesite_alloy",null],
+    ["create:andesite_alloy","minecraft:oak_planks","minecraft:oak_planks","minecraft:oak_planks","create:andesite_alloy"],
+    ["create:andesite_alloy","minecraft:oak_planks","minecraft:stone","minecraft:oak_planks","create:andesite_alloy"],
+    ["create:andesite_alloy","minecraft:oak_planks","minecraft:oak_planks","minecraft:oak_planks","create:andesite_alloy"],
+    [null,"create:andesite_alloy","create:andesite_alloy","create:andesite_alloy",null]
+  ]
+};
+
+const recNameEl = document.getElementById("recName");
+const recCnNameEl = document.getElementById("recCnName");
+const recOutputEl = document.getElementById("recOutput");
+const recOutCountEl = document.getElementById("recOutCount");
+const dynamicRecipeFields = document.getElementById("dynamicRecipeFields");
+const singleRecipePreview = document.getElementById("singleRecipePreview");
+const recipeQueueList = document.getElementById("recipeQueueList");
+const recipeBatchOutput = document.getElementById("recipeBatchOutput");
+const recListBadge = document.getElementById("recListBadge");
+
+function switchApp(app) {
+  const isDict = app === "dict";
+  document.getElementById("dictWorkspace").classList.toggle("hidden", !isDict);
+  document.getElementById("recipeWorkspace").classList.toggle("hidden", isDict);
+  document.getElementById("appDictBtn").className = "px-3.5 py-1.5 rounded-full text-xs font-semibold " + (isDict ? "btn-primary" : "btn-ghost");
+  document.getElementById("appRecipeBtn").className = "px-3.5 py-1.5 rounded-full text-xs font-semibold " + (!isDict ? "btn-primary" : "btn-ghost");
+}
+document.getElementById("appDictBtn").addEventListener("click", () => switchApp("dict"));
+document.getElementById("appRecipeBtn").addEventListener("click", () => switchApp("recipe"));
+
+function getStationObj(id) {
+  return STATIONS.find(s => s.id === id) || STATIONS[0];
+}
+
+function renderStationGrid() {
+  const grid = document.getElementById("stationGrid");
+  grid.innerHTML = "";
+  STATIONS.forEach(st => {
+    const act = st.id === activeStation;
+    const btn = document.createElement("button");
+    btn.className = "p-2.5 rounded-2xl text-left flex items-center gap-2 text-xs font-medium transition " + (act ? "btn-primary" : "btn-ghost");
+    btn.innerHTML = `<span class="text-base leading-none">${st.icon}</span><span class="truncate">${st.name}</span>`;
+    btn.addEventListener("click", () => {
+      activeStation = st.id;
+      document.getElementById("stationApiTag").textContent = st.api;
+      renderStationGrid();
+      renderDynamicRecipeFields();
+      updateRecipePreview();
+    });
+    grid.appendChild(btn);
+  });
+}
+
+function makeCnHint(id) {
+  const norm = normalizeId(id);
+  const res = lookupCn(norm);
+  return (norm && res.cn) ? `(${res.cn})` : "";
+}
+
+function renderDynamicRecipeFields() {
+  const st = getStationObj(activeStation);
+  dynamicRecipeFields.innerHTML = "";
+
+  if (st.group === "simple") {
+    dynamicRecipeFields.innerHTML = `
+      <div>
+        <label class="block text-xs mb-1" style="color: var(--muted);">原料物品 ID <span id="hintSimpleIn" style="color: var(--tertiary);">${makeCnHint(rState.input)}</span></label>
+        <input id="fSimpleIn" type="text" value="${rState.input}" placeholder="如 minecraft:iron_ingot" class="input-box w-full px-3.5 py-2.5 rounded-xl mono text-sm" />
+      </div>`;
+    document.getElementById("fSimpleIn").addEventListener("input", e => {
+      rState.input = e.target.value;
+      document.getElementById("hintSimpleIn").textContent = makeCnHint(rState.input);
+      updateRecipePreview();
+    });
+
+  } else if (st.group === "deploy") {
+    dynamicRecipeFields.innerHTML = `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs mb-1" style="color: var(--muted);">底板物品 ID（置物台）<span id="hintDepBase" style="color: var(--tertiary);">${makeCnHint(rState.base)}</span></label>
+          <input id="fDepBase" type="text" value="${rState.base}" class="input-box w-full px-3.5 py-2.5 rounded-xl mono text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs mb-1" style="color: var(--muted);">手持物品 ID（机械手）<span id="hintDepHeld" style="color: var(--tertiary);">${makeCnHint(rState.held)}</span></label>
+          <input id="fDepHeld" type="text" value="${rState.held}" class="input-box w-full px-3.5 py-2.5 rounded-xl mono text-sm" />
+        </div>
+      </div>`;
+    document.getElementById("fDepBase").addEventListener("input", e => {
+      rState.base = e.target.value;
+      document.getElementById("hintDepBase").textContent = makeCnHint(rState.base);
+      updateRecipePreview();
+    });
+    document.getElementById("fDepHeld").addEventListener("input", e => {
+      rState.held = e.target.value;
+      document.getElementById("hintDepHeld").textContent = makeCnHint(rState.held);
+      updateRecipePreview();
+    });
+
+  } else if (st.group === "spout") {
+    dynamicRecipeFields.innerHTML = `
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs mb-1" style="color: var(--muted);">底板物品 ID</label>
+          <input id="fSpoutIn" type="text" value="${rState.input}" class="input-box w-full px-3 py-2.5 rounded-xl mono text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs mb-1" style="color: var(--muted);">流体 ID</label>
+          <input id="fSpoutFluid" type="text" value="${rState.fluid}" class="input-box w-full px-3 py-2.5 rounded-xl mono text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs mb-1" style="color: var(--muted);">消耗量 (mB)</label>
+          <input id="fSpoutAmt" type="number" min="1" max="1000" value="${rState.amount}" class="input-box w-full px-3 py-2.5 rounded-xl mono text-sm" />
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-1.5 text-xs">
+        <span style="color: var(--muted);">常用流体:</span>
+        <button data-qfl="minecraft:water" class="qfl-btn px-2.5 py-0.5 rounded-full surface-high">水 water</button>
+        <button data-qfl="minecraft:lava" class="qfl-btn px-2.5 py-0.5 rounded-full surface-high">岩浆 lava</button>
+        <button data-qfl="minecraft:milk" class="qfl-btn px-2.5 py-0.5 rounded-full surface-high">牛奶 milk</button>
+      </div>`;
+    document.getElementById("fSpoutIn").addEventListener("input", e => { rState.input = e.target.value; updateRecipePreview(); });
+    document.getElementById("fSpoutFluid").addEventListener("input", e => { rState.fluid = e.target.value; updateRecipePreview(); });
+    document.getElementById("fSpoutAmt").addEventListener("input", e => { rState.amount = parseInt(e.target.value, 10) || 250; updateRecipePreview(); });
+    dynamicRecipeFields.querySelectorAll(".qfl-btn").forEach(b => b.addEventListener("click", () => {
+      rState.fluid = b.getAttribute("data-qfl");
+      document.getElementById("fSpoutFluid").value = rState.fluid;
+      updateRecipePreview();
+    }));
+
+  } else if (st.group === "basin") {
+    const heatBtns = [
+      { v: "", l: "无需加热" },
+      { v: "heated", l: "🔥 普通加热 (heated)" },
+      { v: "superheated", l: "💙 超级加热 (superheated)" }
+    ].map(h => `<button data-heat="${h.v}" class="heat-btn px-3 py-1.5 rounded-full text-xs ${rState.heat === h.v ? "btn-primary" : "btn-ghost"}">${h.l}</button>`).join("");
+
+    const inRows = rState.basinInputs.map((row, idx) => `
+      <div class="flex items-center gap-2">
+        <input data-bi-id="${idx}" type="text" value="${row[0]}" placeholder="原料 ID" class="input-box flex-1 px-3 py-2 rounded-xl mono text-xs" />
+        <input data-bi-cnt="${idx}" type="number" min="1" max="64" value="${row[1]}" class="input-box w-16 px-2 py-2 rounded-xl mono text-xs text-center" />
+        <button data-bi-del="${idx}" class="btn-ghost px-2.5 py-2 rounded-xl text-xs" style="color: var(--err);">✕</button>
+      </div>`).join("");
+
+    const flRows = rState.basinFluids.map((row, idx) => `
+      <div class="flex items-center gap-2">
+        <input data-bf-id="${idx}" type="text" value="${row[0]}" placeholder="流体 ID (如 minecraft:water)" class="input-box flex-1 px-3 py-2 rounded-xl mono text-xs" />
+        <input data-bf-amt="${idx}" type="number" min="1" max="1000" value="${row[1]}" class="input-box w-20 px-2 py-2 rounded-xl mono text-xs text-center" />
+        <button data-bf-del="${idx}" class="btn-ghost px-2.5 py-2 rounded-xl text-xs" style="color: var(--err);">✕</button>
+      </div>`).join("");
+
+    dynamicRecipeFields.innerHTML = `
+      <div class="space-y-2">
+        <span class="block text-xs" style="color: var(--muted);">加热需求</span>
+        <div class="flex flex-wrap gap-1.5">${heatBtns}</div>
+      </div>
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs" style="color: var(--muted);">固体原料列表</span>
+          <button id="addBasinInBtn" class="btn-tonal px-2.5 py-1 rounded-full text-xs">＋ 添加原料</button>
+        </div>
+        <div class="space-y-1.5">${inRows}</div>
+      </div>
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs" style="color: var(--muted);">流体原料（可选，自动补 nil 占位）</span>
+          <button id="addBasinFlBtn" class="btn-tonal px-2.5 py-1 rounded-full text-xs">＋ 添加流体</button>
+        </div>
+        <div class="space-y-1.5">${flRows || '<div class="text-xs" style="color: var(--muted);">无流体原料</div>'}</div>
+      </div>`;
+
+    dynamicRecipeFields.querySelectorAll(".heat-btn").forEach(b => b.addEventListener("click", () => {
+      rState.heat = b.getAttribute("data-heat");
+      renderDynamicRecipeFields();
+      updateRecipePreview();
+    }));
+    document.getElementById("addBasinInBtn").addEventListener("click", () => {
+      rState.basinInputs.push(["minecraft:iron_ingot", 1]);
+      renderDynamicRecipeFields();
+      updateRecipePreview();
+    });
+    document.getElementById("addBasinFlBtn").addEventListener("click", () => {
+      rState.basinFluids.push(["minecraft:water", 250]);
+      renderDynamicRecipeFields();
+      updateRecipePreview();
+    });
+    dynamicRecipeFields.querySelectorAll("[data-bi-id]").forEach(el => el.addEventListener("input", () => {
+      rState.basinInputs[+el.dataset.biId][0] = el.value; updateRecipePreview();
+    }));
+    dynamicRecipeFields.querySelectorAll("[data-bi-cnt]").forEach(el => el.addEventListener("input", () => {
+      rState.basinInputs[+el.dataset.biCnt][1] = parseInt(el.value, 10) || 1; updateRecipePreview();
+    }));
+    dynamicRecipeFields.querySelectorAll("[data-bi-del]").forEach(el => el.addEventListener("click", () => {
+      rState.basinInputs.splice(+el.dataset.biDel, 1); renderDynamicRecipeFields(); updateRecipePreview();
+    }));
+    dynamicRecipeFields.querySelectorAll("[data-bf-id]").forEach(el => el.addEventListener("input", () => {
+      rState.basinFluids[+el.dataset.bfId][0] = el.value; updateRecipePreview();
+    }));
+    dynamicRecipeFields.querySelectorAll("[data-bf-amt]").forEach(el => el.addEventListener("input", () => {
+      rState.basinFluids[+el.dataset.bfAmt][1] = parseInt(el.value, 10) || 100; updateRecipePreview();
+    }));
+    dynamicRecipeFields.querySelectorAll("[data-bf-del]").forEach(el => el.addEventListener("click", () => {
+      rState.basinFluids.splice(+el.dataset.bfDel, 1); renderDynamicRecipeFields(); updateRecipePreview();
+    }));
+
+  } else if (st.group === "sequence") {
+    const stepRows = rState.seqSteps.map((sp, idx) => {
+      let extra = "";
+      if (sp.type === "deploy") {
+        extra = `<input data-st-item="${idx}" type="text" value="${sp.item || ""}" placeholder="机械手物品 ID" class="input-box flex-1 px-2.5 py-1.5 rounded-lg mono text-xs" />`;
+      } else if (sp.type === "spout") {
+        extra = `<input data-st-fl="${idx}" type="text" value="${sp.fluid || "minecraft:lava"}" class="input-box flex-1 px-2.5 py-1.5 rounded-lg mono text-xs" />
+                 <input data-st-amt="${idx}" type="number" value="${sp.amount || 250}" class="input-box w-16 px-2 py-1.5 rounded-lg mono text-xs text-center" />`;
+      } else {
+        extra = `<span class="flex-1 text-xs" style="color: var(--muted);">动力压板机压制一次</span>`;
+      }
+      const lbl = sp.type === "deploy" ? "✋ 机械手" : (sp.type === "spout" ? "💧 注液" : "⬇ 压板");
+      return `
+        <div class="flex items-center gap-2 p-2 rounded-xl surface-high">
+          <span class="text-xs font-medium shrink-0 w-16">${idx + 1}. ${lbl}</span>
+          ${extra}
+          <button data-st-del="${idx}" class="px-2 py-1 text-xs" style="color: var(--err);">✕</button>
+        </div>`;
+    }).join("");
+
+    dynamicRecipeFields.innerHTML = `
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div>
+          <label class="block text-xs mb-1" style="color: var(--muted);">打底原料 ID</label>
+          <input id="fSeqBase" type="text" value="${rState.seqBase}" class="input-box w-full px-3 py-2 rounded-xl mono text-xs" />
+        </div>
+        <div>
+          <label class="block text-xs mb-1" style="color: var(--muted);">中间半成品 ID</label>
+          <input id="fSeqInc" type="text" value="${rState.seqIncomplete}" class="input-box w-full px-3 py-2 rounded-xl mono text-xs" />
+        </div>
+        <div>
+          <label class="block text-xs mb-1" style="color: var(--muted);">循环圈数 (loops)</label>
+          <input id="fSeqLoops" type="number" min="1" max="20" value="${rState.seqLoops}" class="input-box w-full px-3 py-2 rounded-xl mono text-xs" />
+        </div>
+      </div>
+      <div class="space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs" style="color: var(--muted);">单圈加工步骤</span>
+          <div class="flex gap-1.5">
+            <button id="addStepDeploy" class="btn-tonal px-2.5 py-1 rounded-full text-xs">＋ 机械手</button>
+            <button id="addStepPress" class="btn-tonal px-2.5 py-1 rounded-full text-xs">＋ 压板</button>
+            <button id="addStepSpout" class="btn-tonal px-2.5 py-1 rounded-full text-xs">＋ 注液</button>
+          </div>
+        </div>
+        <div class="space-y-1.5">${stepRows}</div>
+      </div>`;
+
+    document.getElementById("fSeqBase").addEventListener("input", e => { rState.seqBase = e.target.value; updateRecipePreview(); });
+    document.getElementById("fSeqInc").addEventListener("input", e => { rState.seqIncomplete = e.target.value; updateRecipePreview(); });
+    document.getElementById("fSeqLoops").addEventListener("input", e => { rState.seqLoops = parseInt(e.target.value, 10) || 1; updateRecipePreview(); });
+    document.getElementById("addStepDeploy").addEventListener("click", () => { rState.seqSteps.push({ type: "deploy", item: "create:cogwheel" }); renderDynamicRecipeFields(); updateRecipePreview(); });
+    document.getElementById("addStepPress").addEventListener("click", () => { rState.seqSteps.push({ type: "press" }); renderDynamicRecipeFields(); updateRecipePreview(); });
+    document.getElementById("addStepSpout").addEventListener("click", () => { rState.seqSteps.push({ type: "spout", fluid: "minecraft:lava", amount: 500 }); renderDynamicRecipeFields(); updateRecipePreview(); });
+    dynamicRecipeFields.querySelectorAll("[data-st-item]").forEach(el => el.addEventListener("input", () => { rState.seqSteps[+el.dataset.stItem].item = el.value; updateRecipePreview(); }));
+    dynamicRecipeFields.querySelectorAll("[data-st-fl]").forEach(el => el.addEventListener("input", () => { rState.seqSteps[+el.dataset.stFl].fluid = el.value; updateRecipePreview(); }));
+    dynamicRecipeFields.querySelectorAll("[data-st-amt]").forEach(el => el.addEventListener("input", () => { rState.seqSteps[+el.dataset.stAmt].amount = parseInt(el.value, 10) || 250; updateRecipePreview(); }));
+    dynamicRecipeFields.querySelectorAll("[data-st-del]").forEach(el => el.addEventListener("click", () => { rState.seqSteps.splice(+el.dataset.stDel, 1); renderDynamicRecipeFields(); updateRecipePreview(); }));
+
+  } else if (st.group === "craft") {
+    let cellsHtml = "";
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        const val = (rState.craftGrid[r] && rState.craftGrid[r][c]) || "";
+        const cn = val ? (lookupCn(val).cn || val.split(":").pop()) : "";
+        const filled = Boolean(val);
+        cellsHtml += `
+          <button type="button" data-cr="${r}" data-cc="${c}" title="${val || '空格（点击填入当前画笔物品，右键清空）'}"
+            class="craft-cell h-12 rounded-xl px-1 text-[10px] leading-tight flex flex-col items-center justify-center transition border"
+            style="background: ${filled ? 'var(--secondary)' : 'var(--surface-high)'}; color: ${filled ? 'var(--primary)' : 'var(--muted)'}; border-color: ${filled ? 'var(--primary)' : 'var(--border)'};">
+            <span class="truncate w-full text-center font-medium">${filled ? cn : (r+1)+','+(c+1)}</span>
+          </button>`;
+      }
+    }
+    dynamicRecipeFields.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-end gap-2">
+          <div class="flex-1 min-w-[180px]">
+            <label class="block text-xs mb-1" style="color: var(--muted);">画笔物品 ID（左键点格子填入，右键或再点清空）</label>
+            <input id="fCraftBrush" type="text" value="${rState.craftBrush || ''}" placeholder="如 create:andesite_alloy" class="input-box w-full px-3 py-2 rounded-xl mono text-xs" />
+          </div>
+          <button type="button" id="craftClearBtn" class="btn-ghost px-3 py-2 rounded-xl text-xs">清空网格</button>
+          <button type="button" id="craftEraseBtn" class="btn-tonal px-3 py-2 rounded-xl text-xs">橡皮擦</button>
+        </div>
+        <div class="grid grid-cols-5 gap-1.5 max-w-[360px]">${cellsHtml}</div>
+        <div class="text-[11px]" style="color: var(--muted);">提示：普通 3×3 工作台配方可直接画在中间 2~4 行、2~4 列；导入 .jar 时会自动居中转换。</div>
+      </div>`;
+
+    const brushEl = document.getElementById("fCraftBrush");
+    brushEl.addEventListener("input", e => { rState.craftBrush = e.target.value; });
+    document.getElementById("craftClearBtn").addEventListener("click", () => {
+      rState.craftGrid = Array.from({ length: 5 }, () => Array(5).fill(null));
+      renderDynamicRecipeFields();
+      updateRecipePreview();
+    });
+    document.getElementById("craftEraseBtn").addEventListener("click", () => {
+      rState.craftBrush = "";
+      brushEl.value = "";
+      showToast("已切换为橡皮擦，点击格子即可清空");
+    });
+    dynamicRecipeFields.querySelectorAll(".craft-cell").forEach(btn => {
+      const r = +btn.dataset.cr, c = +btn.dataset.cc;
+      btn.addEventListener("click", () => {
+        const bId = normalizeId(rState.craftBrush || "");
+        if (!bId || rState.craftGrid[r][c] === bId) {
+          rState.craftGrid[r][c] = null;
+        } else {
+          rState.craftGrid[r][c] = bId;
+        }
+        renderDynamicRecipeFields();
+        updateRecipePreview();
+      });
+      btn.addEventListener("contextmenu", e => {
+        e.preventDefault();
+        rState.craftGrid[r][c] = null;
+        renderDynamicRecipeFields();
+        updateRecipePreview();
+      });
+    });
+  }
+}
+
+function buildCurrentRecipeLua() {
+  const st = getStationObj(activeStation);
+  const name = (recNameEl.value || "New Recipe").trim();
+  const out = normalizeId(recOutputEl.value || "minecraft:stone");
+  const cnt = Math.max(1, parseInt(recOutCountEl.value, 10) || 1);
+
+  if (st.group === "simple") {
+    const inp = normalizeId(rState.input || "minecraft:cobblestone");
+    return cnt > 1
+      ? `    ${st.api}("${name}", "${inp}", "${out}", ${cnt})`
+      : `    ${st.api}("${name}", "${inp}", "${out}")`;
+  }
+  if (st.group === "deploy") {
+    const b = normalizeId(rState.base);
+    const h = normalizeId(rState.held);
+    return cnt > 1
+      ? `    M.deploy("${name}", "${b}", "${h}", "${out}", ${cnt})`
+      : `    M.deploy("${name}", "${b}", "${h}", "${out}")`;
+  }
+  if (st.group === "spout") {
+    const inp = normalizeId(rState.input);
+    const fl = normalizeId(rState.fluid || "minecraft:water");
+    const amt = Math.max(1, parseInt(rState.amount, 10) || 250);
+    return cnt > 1
+      ? `    M.spout("${name}", "${inp}", "${out}", "${fl}", ${amt}, ${cnt})`
+      : `    M.spout("${name}", "${inp}", "${out}", "${fl}", ${amt})`;
+  }
+  if (st.group === "basin") {
+    const inLines = rState.basinInputs.map(r => `        {"${normalizeId(r[0])}", ${r[1]}}`).join(",\n");
+    const hasHeat = rState.heat !== "";
+    const hasFl = rState.basinFluids.length > 0;
+    let tail = "";
+    if (hasFl) {
+      const flLines = rState.basinFluids.map(r => `        {"${normalizeId(r[0])}", ${r[1]}}`).join(",\n");
+      tail = `, ${hasHeat ? `"${rState.heat}"` : "nil"}, {\n${flLines}\n    }`;
+    } else if (hasHeat) {
+      tail = `, "${rState.heat}"`;
+    }
+    return `    ${st.api}("${name}", {\n${inLines}\n    }, "${out}", ${cnt}${tail})`;
+  }
+  if (st.group === "craft") {
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const itemToKey = new Map();
+    const keyOrder = [];
+    let minR = 5, maxR = -1, minC = 5, maxC = -1;
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        const raw = rState.craftGrid[r] && rState.craftGrid[r][c];
+        if (raw) {
+          const norm = normalizeId(raw);
+          if (!itemToKey.has(norm)) {
+            const k = alphabet[keyOrder.length % alphabet.length];
+            itemToKey.set(norm, k);
+            keyOrder.push([k, norm]);
+          }
+          if (r < minR) minR = r;
+          if (r > maxR) maxR = r;
+          if (c < minC) minC = c;
+          if (c > maxC) maxC = c;
+        }
+      }
+    }
+    if (!keyOrder.length) {
+      return `    M.craft({\n        name     = "${name}",\n        output   = "${out}",\n        outCount = ${cnt},\n        pattern  = {\n            "   ",\n            "   ",\n            "   ",\n        },\n        key = {}\n    })`;
+    }
+    // 若全部落在 3x3 范围内则自动输出紧凑 3x3 图形，否则输出 5x5
+    const use3x3 = (maxR - minR < 3) && (maxC - minC < 3);
+    const rStart = use3x3 ? Math.min(2, minR) : 0;
+    const cStart = use3x3 ? Math.min(2, minC) : 0;
+    const size = use3x3 ? 3 : 5;
+    const patLines = [];
+    for (let r = rStart; r < rStart + size; r++) {
+      let rowStr = "";
+      for (let c = cStart; c < cStart + size; c++) {
+        const raw = rState.craftGrid[r] && rState.craftGrid[r][c];
+        rowStr += raw ? itemToKey.get(normalizeId(raw)) : " ";
+      }
+      patLines.push(`            "${rowStr}",`);
+    }
+    const keyLines = keyOrder.map(([k, id]) => `            ${k} = "${id}",`).join("\n");
+    return `    M.craft({\n        name     = "${name}",\n        output   = "${out}",\n        outCount = ${cnt},\n        pattern  = {\n${patLines.join("\n")}\n        },\n        key = {\n${keyLines}\n        }\n    })`;
+  }
+  // sequence
+  const stepLines = rState.seqSteps.map(sp => {
+    if (sp.type === "deploy") return `            { type = "deploy", item = "${normalizeId(sp.item || "create:cogwheel")}" }`;
+    if (sp.type === "spout") return `            { type = "spout", fluid = "${normalizeId(sp.fluid || "minecraft:lava")}", amount = ${sp.amount || 250} }`;
+    return `            { type = "press" }`;
+  }).join(",\n");
+  return `    M.sequence({\n        name       = "${name}",\n        base       = "${normalizeId(rState.seqBase)}",\n        output     = "${out}",\n        incomplete = "${normalizeId(rState.seqIncomplete)}",\n        outCount   = ${cnt},\n        loops      = ${Math.max(1, rState.seqLoops || 1)},\n        steps      = {\n${stepLines}\n        }\n    })`;
+}
+
+function updateRecipePreview() {
+  singleRecipePreview.textContent = buildCurrentRecipeLua();
+}
+
+function renderRecipeQueue() {
+  recListBadge.textContent = recipeQueue.length;
+  recipeQueueList.innerHTML = "";
+  if (recipeQueue.length === 0) {
+    recipeQueueList.innerHTML = `<div class="text-xs py-5 text-center" style="color: var(--muted);">暂无配方，从左侧配置好点「加入清单」</div>`;
+    recipeBatchOutput.textContent = "-- 暂无配方代码";
+    return;
+  }
+  recipeQueue.forEach((item, idx) => {
+    const row = document.createElement("div");
+    row.className = "flex items-center justify-between gap-2 px-3 py-2 rounded-xl surface-high text-xs";
+    row.innerHTML = `
+      <div class="truncate flex items-center gap-2 min-w-0">
+        <span class="px-1.5 py-0.5 rounded-md mono" style="background: var(--secondary); color: var(--primary);">${item.station}</span>
+        <span class="truncate font-medium">${item.cn || item.name}</span>
+        <span class="mono truncate" style="color: var(--muted);">${item.name}</span>
+      </div>
+      <button data-rdel="${idx}" class="px-2 py-0.5" style="color: var(--err);">✕</button>
+    `;
+    row.querySelector("[data-rdel]").addEventListener("click", () => {
+      recipeQueue.splice(idx, 1);
+      renderRecipeQueue();
+    });
+    recipeQueueList.appendChild(row);
+  });
+
+  if (recOutMode === "pack") {
+    const body = recipeQueue.map(r => r.lua).join("\n\n");
+    recipeBatchOutput.textContent = `-- ============================================================\n-- 独立模组配方包 · 共 ${recipeQueue.length} 条\n-- 用法：放入 CC 电脑的 /recipes/ 文件夹（如 /recipes/my_mod.lua），重启即可自动合并！\n-- ============================================================\nreturn function(M)\n${body}\nend`;
+  } else if (recOutMode === "lua") {
+    recipeBatchOutput.textContent = recipeQueue.map(r => r.lua).join("\n\n");
+  } else {
+    recipeBatchOutput.textContent = recipeQueue
+      .map(r => {
+        const key = `["${r.name}"]`;
+        const pad = Math.max(1, 22 - key.length);
+        return `    ${key}${" ".repeat(pad)}= "${r.cn || r.name}",`;
+      }).join("\n");
+  }
+}
+
+function loadSampleForCurrentStation() {
+  const st = getStationObj(activeStation);
+  const s = st.sample;
+  recNameEl.value = s.name;
+  recCnNameEl.value = s.cn;
+  recOutputEl.value = s.output;
+  recOutCountEl.value = s.outCount || 1;
+  if (st.group === "simple") rState.input = s.input;
+  else if (st.group === "deploy") { rState.base = s.base; rState.held = s.held; }
+  else if (st.group === "spout") { rState.input = s.input; rState.fluid = s.fluid; rState.amount = s.amount; }
+  else if (st.group === "basin") {
+    rState.heat = s.heat || "";
+    rState.basinInputs = s.inputs.map(x => [...x]);
+    rState.basinFluids = (s.fluids || []).map(x => [...x]);
+  } else if (st.group === "sequence") {
+    rState.seqBase = s.base;
+    rState.seqIncomplete = s.incomplete;
+    rState.seqLoops = s.loops;
+    rState.seqSteps = s.steps.map(x => ({ ...x }));
+  } else if (st.group === "craft") {
+    rState.craftGrid = s.grid.map(row => [...row]);
+  }
+  renderDynamicRecipeFields();
+  updateRecipePreview();
+}
+
+recOutputEl.addEventListener("input", () => {
+  const norm = normalizeId(recOutputEl.value);
+  const res = lookupCn(norm);
+  if (res.type === "exact") {
+    recCnNameEl.value = res.cn;
+  }
+  if (!recNameEl.value.trim() && norm.includes(":")) {
+    recNameEl.value = norm.split(":")[1].split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  }
+  updateRecipePreview();
+});
+recNameEl.addEventListener("input", updateRecipePreview);
+recCnNameEl.addEventListener("input", updateRecipePreview);
+recOutCountEl.addEventListener("input", updateRecipePreview);
+
+document.getElementById("fillRecipeSampleBtn").addEventListener("click", loadSampleForCurrentStation);
+document.getElementById("copyOneRecipeBtn").addEventListener("click", () => copyText(buildCurrentRecipeLua()));
+
+function pushCurrentRecipeToQueue() {
+  const name = (recNameEl.value || "").trim();
+  if (!name) { showToast("请先填写配方英文名"); return false; }
+  const lua = buildCurrentRecipeLua();
+  recipeQueue.push({
+    station: activeStation,
+    name,
+    cn: recCnNameEl.value.trim() || name,
+    lua
+  });
+  renderRecipeQueue();
+  return true;
+}
+
+document.getElementById("addRecipeBtn").addEventListener("click", () => {
+  if (pushCurrentRecipeToQueue()) showToast("已加入配方清单");
+});
+document.getElementById("copyAndAddRecipeBtn").addEventListener("click", () => {
+  if (pushCurrentRecipeToQueue()) copyText(buildCurrentRecipeLua());
+});
+document.getElementById("clearRecListBtn").addEventListener("click", () => {
+  recipeQueue = [];
+  renderRecipeQueue();
+  showToast("配方清单已清空");
+});
+function setRecOutTab(mode) {
+  recOutMode = mode;
+  document.getElementById("recOutTabPack").className = "px-3 py-1 rounded-full text-xs " + (mode === "pack" ? "btn-primary" : "btn-ghost");
+  document.getElementById("recOutTabLua").className  = "px-3 py-1 rounded-full text-xs " + (mode === "lua"  ? "btn-primary" : "btn-ghost");
+  document.getElementById("recOutTabCn").className   = "px-3 py-1 rounded-full text-xs " + (mode === "cn"   ? "btn-primary" : "btn-ghost");
+  renderRecipeQueue();
+}
+document.getElementById("recOutTabPack").addEventListener("click", () => setRecOutTab("pack"));
+document.getElementById("recOutTabLua").addEventListener("click", () => setRecOutTab("lua"));
+document.getElementById("recOutTabCn").addEventListener("click", () => setRecOutTab("cn"));
+document.getElementById("copyAllRecipesBtn").addEventListener("click", () => {
+  if (!recipeQueue.length) return showToast("配方清单为空");
+  copyText(recipeBatchOutput.textContent);
+});
+document.getElementById("downloadRecipesBtn").addEventListener("click", () => {
+  if (!recipeQueue.length) return showToast("配方清单为空");
+  const blob = new Blob([recipeBatchOutput.textContent + "\n"], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = recOutMode === "pack" ? "mod_recipes.lua" : (recOutMode === "lua" ? "recipes_snippet.lua" : "cn_names_snippet.lua");
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast("已导出片段文件");
+});
+
+// ============================================================
+// 模组 / 整合包魔改配方库导入引擎（支持 .jar / .zip / .json + Tag 映射）
+// ============================================================
+const RECIPE_TYPE_MAP = {
+  "create:pressing":           "press",
+  "create:deploying":          "deploy",
+  "create:filling":            "spout",
+  "create:mixing":             "mix",
+  "create:compacting":         "compact",
+  "create:splashing":          "wash",
+  "minecraft:smelting":        "smelt",
+  "minecraft:smoking":         "smoke",
+  "create:haunting":           "haunt",
+  "create:crushing":           "crush",
+  "create:cutting":            "saw",
+  "create:sequenced_assembly":  "sequence",
+  "create:mechanical_crafting": "craft",
+  "minecraft:crafting_shaped":  "craft"
+};
+
+const TAG_MAP = {
+  "c:ingots/iron": "minecraft:iron_ingot", "forge:ingots/iron": "minecraft:iron_ingot",
+  "c:ingots/gold": "minecraft:gold_ingot", "forge:ingots/gold": "minecraft:gold_ingot",
+  "c:ingots/copper": "minecraft:copper_ingot", "forge:ingots/copper": "minecraft:copper_ingot",
+  "c:ingots/zinc": "create:zinc_ingot", "forge:ingots/zinc": "create:zinc_ingot",
+  "c:ingots/brass": "create:brass_ingot", "forge:ingots/brass": "create:brass_ingot",
+  "c:nuggets/iron": "minecraft:iron_nugget", "forge:nuggets/iron": "minecraft:iron_nugget",
+  "c:nuggets/gold": "minecraft:gold_nugget", "forge:nuggets/gold": "minecraft:gold_nugget",
+  "c:nuggets/zinc": "create:zinc_nugget", "forge:nuggets/zinc": "create:zinc_nugget",
+  "c:plates/iron": "create:iron_sheet", "forge:plates/iron": "create:iron_sheet",
+  "c:plates/gold": "create:golden_sheet", "forge:plates/gold": "create:golden_sheet",
+  "c:plates/copper": "create:copper_sheet", "forge:plates/copper": "create:copper_sheet",
+  "c:plates/brass": "create:brass_sheet", "forge:plates/brass": "create:brass_sheet",
+  "c:obsidians": "minecraft:obsidian", "c:sands": "minecraft:sand",
+  "c:gravels": "minecraft:gravel", "c:cobblestones": "minecraft:cobblestone",
+  "c:stones": "minecraft:stone", "c:eggs": "minecraft:egg",
+  "minecraft:logs": "minecraft:oak_log", "minecraft:planks": "minecraft:oak_planks",
+  "c:stripped_logs": "minecraft:stripped_oak_log", "c:stripped_woods": "minecraft:stripped_oak_log",
+  "minecraft:water": "minecraft:water", "minecraft:lava": "minecraft:lava", "c:milk": "minecraft:milk"
+};
+
+let importedRecipes = [];
+
+function resolveIngredient(ing) {
+  if (!ing) return null;
+  if (Array.isArray(ing)) return resolveIngredient(ing[0]);
+  if (typeof ing === "string") return ing;
+  if (ing.item) return ing.item;
+  if (ing.id) return ing.id;
+  if (ing.tag) return TAG_MAP[ing.tag] || ("#" + ing.tag);
+  return null;
+}
+
+function resolveFluidIng(ing) {
+  if (!ing) return null;
+  if (ing.type === "fluid_stack" && ing.fluid) {
+    return [ing.fluid, ing.amount || 250];
+  }
+  if (ing.type === "fluid_tag" && ing.fluid_tag) {
+    return [TAG_MAP[ing.fluid_tag] || ("#" + ing.fluid_tag), ing.amount || 250];
+  }
+  if (ing.fluid) return [ing.fluid, ing.amount || 250];
+  if (ing.fluidTag) return [TAG_MAP[ing.fluidTag] || ("#" + ing.fluidTag), ing.amount || 250];
+  return null;
+}
+
+function resolveResult(json) {
+  // MC 1.21 uses result / results with id; 1.20 uses item
+  const res = Array.isArray(json.results) ? json.results[0] : (json.result || null);
+  if (!res) return null;
+  if (typeof res === "string") return { id: res, count: 1 };
+  const id = res.id || res.item;
+  if (!id) return null;
+  return { id, count: res.count || 1 };
+}
+
+function prettyNameFromId(id) {
+  const bare = (id || "").includes(":") ? id.split(":")[1] : (id || "Recipe");
+  return bare.split("_").map(w => w ? (w[0].toUpperCase() + w.slice(1)) : "").join(" ");
+}
+
+function parseMcRecipeJson(json) {
+  if (!json || typeof json !== "object" || !json.type) return null;
+  const station = RECIPE_TYPE_MAP[json.type];
+  if (!station) return null;
+
+  const out = resolveResult(json);
+  if (!out) return null;
+  const name = prettyNameFromId(out.id);
+  const cn = lookupCn(out.id).cn;
+
+  if (["press", "wash", "smelt", "smoke", "haunt", "crush", "saw"].includes(station)) {
+    const rawIn = json.ingredient || (Array.isArray(json.ingredients) ? json.ingredients[0] : null);
+    const inp = resolveIngredient(rawIn);
+    if (!inp) return null;
+    return { station, name, cn, output: out.id, outCount: out.count, input: inp };
+  }
+  if (station === "deploy") {
+    const ings = json.ingredients || [];
+    const base = resolveIngredient(ings[0]);
+    const held = resolveIngredient(ings[1]);
+    if (!base || !held) return null;
+    return { station, name, cn, output: out.id, outCount: out.count, base, held };
+  }
+  if (station === "spout") {
+    const ings = json.ingredients || [];
+    let inp = null, fl = null;
+    for (const x of ings) {
+      const f = resolveFluidIng(x);
+      if (f) fl = f;
+      else if (!inp) inp = resolveIngredient(x);
+    }
+    if (!inp || !fl) return null;
+    return { station, name, cn, output: out.id, outCount: out.count, input: inp, fluid: fl[0], amount: fl[1] };
+  }
+  if (station === "mix" || station === "compact") {
+    const ings = json.ingredients || [];
+    const solidMap = new Map();
+    const fluids = [];
+    for (const x of ings) {
+      const f = resolveFluidIng(x);
+      if (f) {
+        fluids.push(f);
+      } else {
+        const id = resolveIngredient(x);
+        if (id) solidMap.set(id, (solidMap.get(id) || 0) + 1);
+      }
+    }
+    const inputs = Array.from(solidMap.entries());
+    if (!inputs.length) return null;
+    const heat = json.heat_requirement || json.heatRequirement || "";
+    const normHeat = (heat === "heated" || heat === "superheated") ? heat : "";
+    return { station, name, cn, output: out.id, outCount: out.count, heat: normHeat, inputs, fluids };
+  }
+  if (station === "sequence") {
+    const base = resolveIngredient(json.ingredient);
+    const inc = resolveIngredient(json.transitional_item || json.transitionalItem);
+    const seq = json.sequence || [];
+    const steps = [];
+    for (const s of seq) {
+      if (s.type === "create:pressing") {
+        steps.push({ type: "press" });
+      } else if (s.type === "create:deploying") {
+        const held = resolveIngredient((s.ingredients || [])[1]);
+        steps.push({ type: "deploy", item: held || "create:cogwheel" });
+      } else if (s.type === "create:filling") {
+        let fl = null;
+        for (const x of (s.ingredients || [])) { const f = resolveFluidIng(x); if (f) fl = f; }
+        steps.push({ type: "spout", fluid: fl ? fl[0] : "minecraft:lava", amount: fl ? fl[1] : 250 });
+      }
+    }
+    if (!base || !inc || !steps.length) return null;
+    return { station, name, cn, output: out.id, outCount: out.count, base, incomplete: inc, loops: json.loops || 1, steps };
+  }
+  if (station === "craft") {
+    const pattern = Array.isArray(json.pattern) ? json.pattern : [];
+    const keyMap = json.key || {};
+    if (!pattern.length || pattern.length > 5) return null;
+    const maxCols = Math.max(...pattern.map(row => String(row).length));
+    if (maxCols === 0 || maxCols > 5) return null;
+    const rowOff = Math.floor((5 - pattern.length) / 2);
+    const colOff = Math.floor((5 - maxCols) / 2);
+    const grid = Array.from({ length: 5 }, () => Array(5).fill(null));
+    let filled = 0;
+    for (let r = 0; r < pattern.length; r++) {
+      const line = String(pattern[r]);
+      for (let c = 0; c < line.length; c++) {
+        const ch = line[c];
+        if (ch !== " " && keyMap[ch]) {
+          const itemId = resolveIngredient(keyMap[ch]);
+          if (itemId) {
+            grid[r + rowOff][c + colOff] = itemId;
+            filled++;
+          }
+        }
+      }
+    }
+    if (!filled) return null;
+    return { station, name, cn, output: out.id, outCount: out.count, grid };
+  }
+  return null;
+}
+
+function loadParsedRecipeIntoForm(rec) {
+  activeStation = rec.station;
+  document.getElementById("stationApiTag").textContent = getStationObj(activeStation).api;
+  recNameEl.value = rec.name;
+  recCnNameEl.value = lookupCn(rec.output).cn || rec.cn || "";
+  recOutputEl.value = rec.output;
+  recOutCountEl.value = rec.outCount || 1;
+
+  if (["press", "wash", "smelt", "smoke", "haunt", "crush", "saw"].includes(rec.station)) {
+    rState.input = rec.input;
+  } else if (rec.station === "deploy") {
+    rState.base = rec.base; rState.held = rec.held;
+  } else if (rec.station === "spout") {
+    rState.input = rec.input; rState.fluid = rec.fluid; rState.amount = rec.amount;
+  } else if (rec.station === "mix" || rec.station === "compact") {
+    rState.heat = rec.heat || "";
+    rState.basinInputs = rec.inputs.map(x => [...x]);
+    rState.basinFluids = (rec.fluids || []).map(x => [...x]);
+  } else if (rec.station === "sequence") {
+    rState.seqBase = rec.base;
+    rState.seqIncomplete = rec.incomplete;
+    rState.seqLoops = rec.loops || 1;
+    rState.seqSteps = rec.steps.map(x => ({ ...x }));
+  } else if (rec.station === "craft") {
+    rState.craftGrid = rec.grid.map(row => [...row]);
+  }
+  renderStationGrid();
+  renderDynamicRecipeFields();
+  updateRecipePreview();
+  showToast("已载入配方: " + (recCnNameEl.value || rec.name));
+}
+
+function renderImportedRecipes() {
+  const listEl = document.getElementById("importedRecList");
+  const countEl = document.getElementById("importedRecCount");
+  countEl.textContent = importedRecipes.length;
+  if (!importedRecipes.length) {
+    listEl.innerHTML = `<div class="sm:col-span-2 text-xs py-3 text-center" style="color: var(--muted);">尚未导入模组包 —— 点右上角「导入 .jar / .json」可从 mods/ 或数据包一键提取配方</div>`;
+    return;
+  }
+  const q = (document.getElementById("importedRecSearch").value || "").trim().toLowerCase();
+  const filtered = q
+    ? importedRecipes.filter(r =>
+        r.name.toLowerCase().includes(q) ||
+        (r.cn || "").toLowerCase().includes(q) ||
+        r.output.toLowerCase().includes(q) ||
+        r.station.includes(q))
+    : importedRecipes;
+
+  listEl.innerHTML = "";
+  if (!filtered.length) {
+    listEl.innerHTML = `<div class="sm:col-span-2 text-xs py-3 text-center" style="color: var(--muted);">没有匹配的导入配方</div>`;
+    return;
+  }
+  filtered.slice(0, 60).forEach(rec => {
+    const st = getStationObj(rec.station);
+    const btn = document.createElement("button");
+    btn.className = "px-2.5 py-2 rounded-xl surface-high hover:brightness-125 text-left flex items-center justify-between gap-2 text-xs";
+    btn.innerHTML = `
+      <div class="truncate flex items-center gap-1.5 min-w-0">
+        <span>${st.icon}</span>
+        <span class="font-medium truncate">${lookupCn(rec.output).cn || rec.name}</span>
+      </div>
+      <span class="mono shrink-0 text-[10px] px-1.5 py-0.5 rounded" style="background: var(--secondary); color: var(--primary);">${rec.station}</span>
+    `;
+    btn.addEventListener("click", () => loadParsedRecipeIntoForm(rec));
+    listEl.appendChild(btn);
+  });
+}
+
+function mergeImportedRecipe(rec) {
+  if (!rec) return;
+  const key = rec.station + "|" + rec.output;
+  const idx = importedRecipes.findIndex(x => (x.station + "|" + x.output) === key);
+  if (idx >= 0) importedRecipes[idx] = rec; // 后导入的魔改数据包自动覆盖原版配方
+  else importedRecipes.push(rec);
+}
+
+const recipeImportInput = document.getElementById("recipeImportInput");
+document.getElementById("importRecipeBtn").addEventListener("click", () => recipeImportInput.click());
+document.getElementById("importedRecSearch").addEventListener("input", renderImportedRecipes);
+document.getElementById("clearImportedRecBtn").addEventListener("click", () => {
+  importedRecipes = [];
+  renderImportedRecipes();
+  showToast("已清空导入配方库");
+});
+
+recipeImportInput.addEventListener("change", async (e) => {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  let recCount = 0;
+  let langCount = 0;
+  let customStore = {};
+  try { customStore = JSON.parse(localStorage.getItem("cc_factory_custom_dict") || "{}"); } catch (err) {}
+
+  for (const file of files) {
+    const fname = file.name.toLowerCase();
+    if (fname.endsWith(".json")) {
+      try {
+        const json = JSON.parse(await file.text());
+        const parsed = parseMcRecipeJson(json);
+        if (parsed) { mergeImportedRecipe(parsed); recCount++; }
+      } catch (err) {}
+    } else if ((fname.endsWith(".jar") || fname.endsWith(".zip")) && typeof JSZip !== "undefined") {
+      try {
+        const zip = await JSZip.loadAsync(file);
+        const entriesArr = Object.values(zip.files);
+        for (const zf of entriesArr) {
+          if (zf.dir) continue;
+          const p = zf.name.replace(/\\/g, "/");
+          // 顺便自动提取模组内置中文语言包！
+          if (/^assets\/[^/]+\/lang\/zh_cn\.json$/i.test(p)) {
+            try {
+              const langJson = JSON.parse(await zf.async("string"));
+              for (const [k, v] of Object.entries(langJson)) {
+                if (typeof v !== "string") continue;
+                const m = k.match(/^(?:item|block|fluid|fluid_type)\.([a-z0-9_]+)\.([a-z0-9_]+)$/);
+                if (m) {
+                  const id = `${m[1]}:${m[2]}`;
+                  BUILTIN_DICT[id] = v;
+                  customStore[id] = v;
+                  langCount++;
+                }
+              }
+            } catch (err) {}
+          } else if (/^data\/[^/]+\/recipes?\/.*\.json$/i.test(p)) {
+            try {
+              const recJson = JSON.parse(await zf.async("string"));
+              const parsed = parseMcRecipeJson(recJson);
+              if (parsed) { mergeImportedRecipe(parsed); recCount++; }
+            } catch (err) {}
+          }
+        }
+      } catch (err) {
+        showToast("解压失败: " + file.name);
+      }
+    }
+  }
+
+  if (langCount > 0) {
+    try { localStorage.setItem("cc_factory_custom_dict", JSON.stringify(customStore)); } catch (err) {}
+    document.getElementById("dictCount").textContent = Object.keys(BUILTIN_DICT).length;
+  }
+  renderImportedRecipes();
+  showToast(`导入 ${recCount} 条配方` + (langCount > 0 ? ` + ${langCount} 条中文译名` : ""));
+  recipeImportInput.value = "";
+});
+
+renderStationGrid();
+loadSampleForCurrentStation();
+renderRecipeQueue();
+
+// Init
+loadSavedCustomDict();
+setTheme("sage");
+updateSinglePreview(true);
+renderList();
+</script>
+</body>
+</html>
