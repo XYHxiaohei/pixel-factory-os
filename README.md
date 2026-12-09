@@ -1,14 +1,16 @@
 # Pixel Factory OS
 
-基于 **Create（机械动力）** 与 **CC: Tweaked** 构建的仓库面板和自己的播放器 
+基于 **Create（机械动力）** 与 **CC: Tweaked** 构建的仓库面板和自己的播放器。
 
 ---
 
 ## 运行环境与依赖模组
 
-| 必需MOD   CC: Tweaked  Create  
-| 可选MOD  Lingua Peripherals（添加了复述和翻牌显示器#注意#如果CC: Tweaked Unicode Support无法安装，此模组可以充当翻译器）
-| 可选MOD  CC: Tweaked Unicode Support** 开启中文界面 (`ENABLE_CN_UI = true`) 
+| 类型 | 模组名称 | 说明 |
+| :--- | :--- | :--- |
+| 必需 MOD | **CC: Tweaked**、**Create** | 核心运行依赖 |
+| 可选 MOD | **Lingua Peripherals** | 添加了复述和翻牌显示器（注意：如果 CC: Tweaked Unicode Support 无法安装，此模组可以充当翻译器） |
+| 可选 MOD | **CC: Tweaked Unicode Support** | 开启中文界面（`ENABLE_CN_UI = true`） |
 
 ---
 
@@ -30,42 +32,42 @@
 
 ---
 
-## 快速安装  游戏内一键部署
+## 快速安装：游戏内一键部署
 
 在 Minecraft 的任意 **高级电脑** 或 **高级袖珍电脑** 终端中执行：
 
 ```bash
 wget run https://raw.githubusercontent.com/<YOUR_GITHUB_USER>/<YOUR_REPO_NAME>/main/install.lua
 ```
+
 - **袖珍电脑** 会自动识别并直接安装 `startup.lua` 与 `factory_pad.lua`。
 - **普通/高级电脑** 会进入主菜单：
+
 | 选项 | 功能说明 |
 | :--- | :--- |
-| `[1] Factory Host (Full suite)` | 全量安装工厂主机|（不会清除工作配置项）
+| `[1] Factory Host (Full suite)` | 全量安装工厂主机（不会清除已有配置项） |
 | `[2] Pocket Terminal (PAD)` | 安装袖珍电脑无线终端 |
 | `[3] Pixel Music Jukebox` | 安装像素音乐盒 |
 | `[4] Update Host Only (keep config)` | 仅更新主机核心程序与启动脚本，保留本地配置与扩展包 |
 | `[5] Mod Packs (Dicts & Recipes) >` | 进入二级/三级扩展包菜单，按分类扫描并下载 `/dicts/*.lua`、`/recipes/*.lua` 或更新原版基础库 |
+
 ---
 
 ## 配置与中文界面切换
 
-安装完成后，请在主机电脑上编辑 `factory_config.lua`，
-使用有线调制解调器 连接到有线网络 此时聊天框弹出设备名 输入至已连接的
-显示器、木桶/仓库、工作盆、粉碎轮、动力锯、红石继电器与应力表等外设名称
-（可在电脑终端运行 `peripherals` 查看）。
+安装完成后，请在主机电脑上编辑 `factory_config.lua`：使用有线调制解调器连接到有线网络，此时聊天框会弹出设备名，将已连接的显示器、木桶/仓库、工作盆、粉碎轮、动力锯、红石继电器与应力表等外设名称填入配置即可（也可在电脑终端运行 `peripherals` 查看）。
 
 ### 开启中文界面
 
-系统默认 `ENABLE_CN_UI = false`（纯英文 ASCII 模式，避免未装字库模组时出现乱码）
-若已安装 **CC: Tweaked Unicode Support**，可在以下文件顶部将开关改为 `true`：
+系统默认 `ENABLE_CN_UI = false`（纯英文 ASCII 模式，避免未装字库模组时出现乱码）。若已安装 **CC: Tweaked Unicode Support**，可在以下文件顶部将开关改为 `true`：
 
 - `factory_config.lua` → 主控端（`code_artifact.lua` 读取）
 - `factory_pad.lua` → 袖珍电脑终端
 - `cc.lua` → 像素音乐盒
----  
 
-|以下为纯AI生成|看不看随你，反正是教你下汉化包和创建自定义配方的|
+---
+
+> 以下为纯 AI 生成，看不看随你，反正是教你下汉化包和创建自定义配方的。
 
 ## 制作与安装模组扩展包
 
@@ -97,6 +99,3 @@ end
 ```
 
 下载新汉化包后，点击大屏上的 **扫描/刷新** 即可生效；下载新配方包后，重启主控电脑即可加载。
-
----
-
