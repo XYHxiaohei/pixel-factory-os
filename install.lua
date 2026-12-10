@@ -6,8 +6,8 @@
 -- ============================================================
 
 -- [Edit these 2 lines to match your GitHub repo]
-local GITHUB_USER   = "YOUR_GITHUB_USER"
-local GITHUB_REPO   = "YOUR_REPO_NAME"
+local GITHUB_USER   = "XYHxiaohei"
+local GITHUB_REPO   = "pixel-factory-os"
 local GITHUB_BRANCH = "main"
 
 local BASE_URL = string.format(
