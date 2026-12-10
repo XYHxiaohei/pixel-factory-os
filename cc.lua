@@ -298,7 +298,10 @@ local state = {
     pocketTab   = "player", -- 窄屏/口袋机底部导航页："player" | "list"
     songs       = {},
     folders     = { "ALL" },
+    folderCounts = {},
     folderFilter = "ALL",
+    listView    = "folders", -- "folders" (分类目录) | "songs" (曲目列表)
+    folderPage  = 1,
     selectedIdx = 1,
     playingIdx  = 1,
     page        = 1,
@@ -506,18 +509,55 @@ end
 -- ============================================================
 -- [5. 歌单管理与实时音频频谱]
 -- ============================================================
+local function normFolder(f)
+    if type(f) ~= "string" then return "Default" end
+    local s = f:gsub("\\", "/"):gsub("^/+", ""):gsub("/+$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if s == "" or s == "ALL" then return "Default" end
+    return s
+end
+
+local function rebuildFolders(resetView)
+    local seenF = {}
+    local namedF = {}
+    local counts = { ALL = #state.songs }
+    local hasDefault = false
+    for _, s in ipairs(state.songs) do
+        local f = normFolder(s.folder)
+        s.folder = f
+        counts[f] = (counts[f] or 0) + 1
+        if f == "Default" then
+            hasDefault = true
+        elseif not seenF[f] then
+            seenF[f] = true
+            table.insert(namedF, f)
+        end
+    end
+    table.sort(namedF, function(a, b) return a:lower() < b:lower() end)
+    state.folders = { "ALL" }
+    for _, f in ipairs(namedF) do table.insert(state.folders, f) end
+    if hasDefault and #namedF > 0 then table.insert(state.folders, "Default") end
+    state.folderCounts = counts
+
+    local curValid = (state.folderFilter == "ALL")
+    for _, f in ipairs(state.folders) do
+        if f == state.folderFilter then curValid = true break end
+    end
+    if not curValid then state.folderFilter = "ALL" end
+
+    if #state.folders <= 1 then
+        state.folderFilter = "ALL"
+        state.listView = "songs"
+    elseif resetView or not curValid then
+        state.listView = "folders"
+        state.folderPage = 1
+    end
+end
+
 local function loadSongs()
     state.songs = {}
 
     if not fs.exists(CONFIG.MUSIC_DIR) then
         pcall(fs.makeDir, CONFIG.MUSIC_DIR)
-    end
-
-    local function normFolder(f)
-        if type(f) ~= "string" then return "Default" end
-        local s = f:gsub("^%s+", ""):gsub("%s+$", "")
-        if s == "" or s == "ALL" then return "Default" end
-        return s
     end
 
     local function scanLocalDir(dirPath, relFolder, depth)
@@ -553,63 +593,87 @@ local function loadSongs()
         if http and http.get and textutils and textutils.unserialiseJSON then
             local apiBase = "https://huggingface.co/api/buckets/" .. CONFIG.HF_BUCKET .. "/tree"
             local usedRecursive = true
-            local okB, res = pcall(http.get, apiBase .. "?recursive=true")
+            local nextUrl = apiBase .. "?recursive=true&limit=1000"
+            local okB, res = pcall(http.get, nextUrl)
             if (not okB) or (not res) then
                 usedRecursive = false
-                okB, res = pcall(http.get, apiBase)
+                nextUrl = apiBase
+                okB, res = pcall(http.get, nextUrl)
             end
             if okB and res then
-                local body = res.readAll()
-                res.close()
-                local okJ, parsed = pcall(textutils.unserialiseJSON, body)
-                if okJ and type(parsed) == "table" then
-                    bucketSongs = {}
-                    local seenPaths = {}
-                    local seenDirs = {}
-                    local function parseBucketEntries(list, prefix, depth)
-                        if (depth or 0) > 4 then return end
-                        for _, entry in ipairs(list) do
-                            local rawP = type(entry) == "table" and (entry.path or entry.name) or nil
-                            if type(rawP) == "string" then
-                                local p = rawP:gsub("^/+", "")
-                                if prefix and prefix ~= "" and not p:find("/", 1, true) then
-                                    p = prefix .. "/" .. p
+                bucketSongs = {}
+                local seenPaths = {}
+                local seenDirs = {}
+                local function parseBucketEntries(list, prefix, depth)
+                    if (depth or 0) > 4 then return end
+                    for _, entry in ipairs(list) do
+                        local rawP = type(entry) == "table" and (entry.path or entry.name) or nil
+                        if type(rawP) == "string" then
+                            local p = rawP:gsub("\\", "/"):gsub("%%2[Ff]", "/"):gsub("^/+", "")
+                            if prefix and prefix ~= "" and not p:find("/", 1, true) then
+                                p = prefix .. "/" .. p
+                            end
+                            local etype = type(entry) == "table" and tostring(entry.type or ""):lower() or ""
+                            if p:lower():sub(-6) == ".dfpwm" then
+                                if not seenPaths[p] then
+                                    seenPaths[p] = true
+                                    local disp = p:match("([^/]+)$") or p
+                                    disp = disp:sub(1, -7)
+                                    local hfFolder = p:match("^(.+)/[^/]+$")
+                                    table.insert(bucketSongs, {
+                                        name   = disp,
+                                        url    = "https://huggingface.co/buckets/" .. CONFIG.HF_BUCKET .. "/resolve/" .. urlEncodePath(p),
+                                        folder = normFolder(hfFolder)
+                                    })
                                 end
-                                local etype = type(entry) == "table" and tostring(entry.type or ""):lower() or ""
-                                if p:lower():sub(-6) == ".dfpwm" then
-                                    if not seenPaths[p] then
-                                        seenPaths[p] = true
-                                        local disp = p:match("([^/]+)$") or p
-                                        disp = disp:sub(1, -7)
-                                        local hfFolder = p:match("^(.+)/[^/]+$")
-                                        table.insert(bucketSongs, {
-                                            name   = disp,
-                                            url    = "https://huggingface.co/buckets/" .. CONFIG.HF_BUCKET .. "/resolve/" .. urlEncodePath(p),
-                                            folder = normFolder(hfFolder)
-                                        })
-                                    end
-                                elseif (not usedRecursive) and (depth or 0) < 4 and not seenDirs[p]
-                                       and (etype == "directory" or etype == "dir" or etype == "folder") then
-                                    seenDirs[p] = true
-                                    local okSub, subRes = pcall(http.get, apiBase .. "/" .. urlEncodePath(p))
-                                    if okSub and subRes then
-                                        local subBody = subRes.readAll()
-                                        subRes.close()
-                                        local okSJ, subParsed = pcall(textutils.unserialiseJSON, subBody)
-                                        if okSJ and type(subParsed) == "table" then
-                                            parseBucketEntries(subParsed, p, (depth or 0) + 1)
-                                        end
+                            elseif (not usedRecursive) and (depth or 0) < 4 and not seenDirs[p]
+                                   and (etype == "directory" or etype == "dir" or etype == "folder") then
+                                seenDirs[p] = true
+                                local okSub, subRes = pcall(http.get, apiBase .. "/" .. urlEncodePath(p))
+                                if okSub and subRes then
+                                    local subBody = subRes.readAll()
+                                    subRes.close()
+                                    local okSJ, subParsed = pcall(textutils.unserialiseJSON, subBody)
+                                    if okSJ and type(subParsed) == "table" then
+                                        parseBucketEntries(subParsed, p, (depth or 0) + 1)
                                     end
                                 end
                             end
                         end
                     end
-                    parseBucketEntries(parsed, nil, 0)
-                    table.sort(bucketSongs, function(a, b) return a.name:lower() < b.name:lower() end)
-                    if #bucketSongs > 0 and textutils.serialise then
-                        local cf = fs.open("/hf_cache.cfg", "wb")
-                        if cf then cf.write(textutils.serialise(bucketSongs)) cf.close() end
+                end
+
+                local pageGuard = 0
+                while okB and res and pageGuard < 20 do
+                    pageGuard = pageGuard + 1
+                    local hdrs = (res.getResponseHeaders and res.getResponseHeaders()) or {}
+                    local body = res.readAll()
+                    res.close()
+                    local okJ, parsed = pcall(textutils.unserialiseJSON, body)
+                    if okJ and type(parsed) == "table" then
+                        parseBucketEntries(parsed, nil, 0)
+                    else
+                        break
                     end
+                    local linkHdr = hdrs["Link"] or hdrs["link"]
+                    local nxt = type(linkHdr) == "string" and linkHdr:match('<([^>]+)>%s*;%s*rel="?next"?') or nil
+                    if nxt and nxt ~= "" and nxt ~= nextUrl then
+                        nextUrl = nxt
+                        okB, res = pcall(http.get, nextUrl)
+                    else
+                        break
+                    end
+                end
+
+                table.sort(bucketSongs, function(a, b)
+                    local fa = (a.folder or ""):lower()
+                    local fb = (b.folder or ""):lower()
+                    if fa ~= fb then return fa < fb end
+                    return a.name:lower() < b.name:lower()
+                end)
+                if #bucketSongs > 0 and textutils.serialise then
+                    local cf = fs.open("/hf_cache.cfg", "wb")
+                    if cf then cf.write(textutils.serialise(bucketSongs)) cf.close() end
                 end
             end
         end
@@ -679,28 +743,7 @@ local function loadSongs()
         folder = "Default"
     })
 
-    local seenF = {}
-    local namedF = {}
-    local hasDefault = false
-    for _, s in ipairs(state.songs) do
-        local f = normFolder(s.folder)
-        s.folder = f
-        if f == "Default" then
-            hasDefault = true
-        elseif not seenF[f] then
-            seenF[f] = true
-            table.insert(namedF, f)
-        end
-    end
-    table.sort(namedF, function(a, b) return a:lower() < b:lower() end)
-    state.folders = { "ALL" }
-    for _, f in ipairs(namedF) do table.insert(state.folders, f) end
-    if hasDefault and #namedF > 0 then table.insert(state.folders, "Default") end
-    local curValid = (state.folderFilter == "ALL")
-    for _, f in ipairs(state.folders) do
-        if f == state.folderFilter then curValid = true break end
-    end
-    if not curValid then state.folderFilter = "ALL" end
+    rebuildFolders(true)
 
     if state.selectedIdx > #state.songs then state.selectedIdx = 1 end
     if state.playingIdx > #state.songs then state.playingIdx = 1 end
@@ -1197,87 +1240,112 @@ local function renderHostOrRemote(win, w, h, btnList)
         drawPill(win, btnList, "next",   cx + 12, fabY, sideW, ">|", colors.lightGray, colors.white)
         drawPill(win, btnList, "stop",   cx + 16, fabY, 4,     tr("STP", "停"), colors.lightGray, colors.red)
 
-        -- ----- 右卡：Material 3 播放列表容器（支持歌单文件夹筛选）-----
+        -- ----- 右卡：Material 3 分类目录 / 播放列表容器 -----
+        local hasFolders = (#state.folders > 1)
+        local inFolderDir = (hasFolders and state.listView == "folders")
         local vis = getVisibleSongIndices()
         fillRect(win, rightX, topY, rightW, bodyH, colors.gray)
-        drawText(win, rightX + 2, topY + 1, tr("Up Next", "播放列表"), colors.white, colors.gray)
-        local cntStr = (#state.folders > 1 and state.folderFilter ~= "ALL")
-            and string.format("%d/%d", #vis, #state.songs)
-            or tostring(#state.songs)
-        drawText(win, rightX + rightW - #cntStr - 2, topY + 1, cntStr, colors.brown, colors.gray)
-
-        local hasFolders = (#state.folders > 1)
-        if hasFolders then
-            local fy = topY + 2
-            drawPill(win, btnList, "fld_prev", rightX + 1, fy, 3, "\17", colors.lightGray, colors.white)
-            drawPill(win, btnList, "fld_next", rightX + rightW - 4, fy, 3, "\16", colors.lightGray, colors.white)
-            local fx = rightX + 5
-            local maxFx = rightX + rightW - 5
-            local drewCur = false
-            for fi, fName in ipairs(state.folders) do
-                local fl = folderDisplayName(fName)
-                local fw = math.min(maxFx - fx + 1, utf8Width(fl) + 2)
-                if fw < 4 then break end
-                if fx + fw - 1 > maxFx then break end
-                local isAct = (fName == state.folderFilter)
-                if isAct then drewCur = true end
-                drawPill(win, btnList, "fld_set_" .. fi, fx, fy, fw, fl,
-                    isAct and colors.cyan or colors.blue,
-                    isAct and colors.black or colors.white)
-                fx = fx + fw + 1
-            end
-            if not drewCur then
-                local fl = folderDisplayName(state.folderFilter)
-                drawPill(win, btnList, "fld_next", rightX + 5, fy, math.max(4, maxFx - rightX - 4), fl, colors.cyan, colors.black)
-            end
-        else
-            drawText(win, rightX + 1, topY + 2, string.rep("\140", rightW - 2), colors.lightGray, colors.gray)
-        end
 
         local listStartY = topY + 3
         local listRows = math.max(3, bodyH - 5)
-        local totalPages = math.max(1, math.ceil(math.max(1, #vis) / listRows))
-        if state.page > totalPages then state.page = totalPages end
-        if state.page < 1 then state.page = 1 end
+        local curPage, totalPages = 1, 1
 
-        if #vis == 0 then
-            drawText(win, rightX + 2, listStartY + 1,
-                isRemote and tr("Waiting Host...", "等待同步歌单...") or tr("No tracks in folder", "当前文件夹暂无曲目"),
-                colors.brown, colors.gray, rightW - 4)
-        else
-            local sIdx = (state.page - 1) * listRows + 1
-            local eIdx = math.min(#vis, sIdx + listRows - 1)
-            for vi = sIdx, eIdx do
-                local i = vis[vi]
-                local song = state.songs[i]
-                local rowY = listStartY + (vi - sIdx)
-                local isSel = (i == state.selectedIdx)
-                local isPlay = (state.playing and i == state.playingIdx)
-                local rowBg = isSel and colors.blue or colors.gray
-                local cTxt, cBg, cFg = getSongChip(song)
+        if inFolderDir then
+            drawText(win, rightX + 2, topY + 1, tr("Folders", "分类目录"), colors.white, colors.gray)
+            local dirCnt = string.format("%d %s", #state.folders - 1, tr("dirs", "个分类"))
+            drawText(win, rightX + rightW - utf8Width(dirCnt) - 2, topY + 1, dirCnt, colors.cyan, colors.gray)
+            drawText(win, rightX + 1, topY + 2, string.rep("\140", rightW - 2), colors.lightGray, colors.gray)
+
+            totalPages = math.max(1, math.ceil(math.max(1, #state.folders) / listRows))
+            if state.folderPage > totalPages then state.folderPage = totalPages end
+            if state.folderPage < 1 then state.folderPage = 1 end
+            curPage = state.folderPage
+
+            local playFolder = (state.playing and state.songs[state.playingIdx]) and state.songs[state.playingIdx].folder or nil
+            local sIdx = (curPage - 1) * listRows + 1
+            local eIdx = math.min(#state.folders, sIdx + listRows - 1)
+            for fi = sIdx, eIdx do
+                local fName = state.folders[fi]
+                local rowY = listStartY + (fi - sIdx)
+                local isAct = (fName == state.folderFilter)
+                local isPlayDir = (playFolder ~= nil and fName == playFolder)
+                local rowBg = isAct and colors.blue or colors.gray
+                local fLbl = (fName == "ALL") and tr("All Tracks", "全部歌曲") or folderDisplayName(fName)
+                local fCnt = tostring(state.folderCounts[fName] or 0)
 
                 fillRect(win, rightX + 1, rowY, rightW - 2, 1, rowBg)
-                drawText(win, rightX + 2, rowY, isPlay and "\16" or "\7",
-                    isPlay and colors.lime or colors.lightGray, rowBg)
-                drawText(win, rightX + 4, rowY, song.name,
-                    isPlay and colors.lime or (isSel and colors.yellow or colors.white),
-                    rowBg, rightW - 9)
-                drawText(win, rightX + rightW - utf8Width(cTxt) - 2, rowY, cTxt, cFg, isSel and colors.blue or cBg)
+                drawText(win, rightX + 2, rowY, isPlayDir and "\16" or (fName == "ALL" and "\4" or "+"),
+                    isPlayDir and colors.lime or (fName == "ALL" and colors.cyan or colors.yellow), rowBg)
+                drawText(win, rightX + 4, rowY, fLbl,
+                    isPlayDir and colors.lime or (isAct and colors.yellow or colors.white),
+                    rowBg, rightW - #fCnt - 7)
+                drawText(win, rightX + rightW - #fCnt - 2, rowY, fCnt, colors.brown, rowBg)
+                table.insert(btnList, { id = "fld_open_" .. fi, x1 = rightX + 1, y1 = rowY, x2 = rightX + rightW - 2, y2 = rowY })
+            end
+        else
+            drawText(win, rightX + 2, topY + 1, tr("Up Next", "播放列表"), colors.white, colors.gray)
+            local cntStr = (hasFolders and state.folderFilter ~= "ALL")
+                and string.format("%d/%d", #vis, #state.songs)
+                or tostring(#state.songs)
+            drawText(win, rightX + rightW - #cntStr - 2, topY + 1, cntStr, colors.brown, colors.gray)
 
-                table.insert(btnList, { id = "song_" .. i, x1 = rightX + 1, y1 = rowY, x2 = rightX + rightW - 2, y2 = rowY })
+            if hasFolders then
+                local fy = topY + 2
+                local backW = 8
+                drawPill(win, btnList, "fld_back", rightX + 1, fy, backW, tr("< Dirs", "< 分类"), colors.lightGray, colors.yellow)
+                drawPill(win, btnList, "fld_prev", rightX + rightW - 8, fy, 3, "\17", colors.lightGray, colors.white)
+                drawPill(win, btnList, "fld_next", rightX + rightW - 4, fy, 3, "\16", colors.lightGray, colors.white)
+                local fl = folderDisplayName(state.folderFilter)
+                local midW = math.max(4, rightW - backW - 11)
+                drawPill(win, btnList, "fld_back", rightX + 2 + backW, fy, midW, fl, colors.cyan, colors.black)
+            else
+                drawText(win, rightX + 1, topY + 2, string.rep("\140", rightW - 2), colors.lightGray, colors.gray)
+            end
+
+            totalPages = math.max(1, math.ceil(math.max(1, #vis) / listRows))
+            if state.page > totalPages then state.page = totalPages end
+            if state.page < 1 then state.page = 1 end
+            curPage = state.page
+
+            if #vis == 0 then
+                drawText(win, rightX + 2, listStartY + 1,
+                    isRemote and tr("Waiting Host...", "等待同步歌单...") or tr("No tracks in folder", "当前文件夹暂无曲目"),
+                    colors.brown, colors.gray, rightW - 4)
+            else
+                local sIdx = (curPage - 1) * listRows + 1
+                local eIdx = math.min(#vis, sIdx + listRows - 1)
+                for vi = sIdx, eIdx do
+                    local i = vis[vi]
+                    local song = state.songs[i]
+                    local rowY = listStartY + (vi - sIdx)
+                    local isSel = (i == state.selectedIdx)
+                    local isPlay = (state.playing and i == state.playingIdx)
+                    local rowBg = isSel and colors.blue or colors.gray
+                    local cTxt, cBg, cFg = getSongChip(song)
+
+                    fillRect(win, rightX + 1, rowY, rightW - 2, 1, rowBg)
+                    drawText(win, rightX + 2, rowY, isPlay and "\16" or "\7",
+                        isPlay and colors.lime or colors.lightGray, rowBg)
+                    drawText(win, rightX + 4, rowY, song.name,
+                        isPlay and colors.lime or (isSel and colors.yellow or colors.white),
+                        rowBg, rightW - 9)
+                    drawText(win, rightX + rightW - utf8Width(cTxt) - 2, rowY, cTxt, cFg, isSel and colors.blue or cBg)
+
+                    table.insert(btnList, { id = "song_" .. i, x1 = rightX + 1, y1 = rowY, x2 = rightX + rightW - 2, y2 = rowY })
+                end
             end
         end
 
         -- 右下极简分页胶囊
         local navY = topY + bodyH - 1
         drawPill(win, btnList, "prev_p", rightX + 1, navY, 4, "\17",
-            state.page > 1 and colors.lightGray or colors.gray,
-            state.page > 1 and colors.white or colors.brown)
-        local pStr = string.format("%d / %d", state.page, totalPages)
+            curPage > 1 and colors.lightGray or colors.gray,
+            curPage > 1 and colors.white or colors.brown)
+        local pStr = string.format("%d / %d", curPage, totalPages)
         drawText(win, rightX + math.floor((rightW - #pStr) / 2), navY, pStr, colors.brown, colors.gray)
         drawPill(win, btnList, "next_p", rightX + rightW - 5, navY, 4, "\16",
-            state.page < totalPages and colors.lightGray or colors.gray,
-            state.page < totalPages and colors.white or colors.brown)
+            curPage < totalPages and colors.lightGray or colors.gray,
+            curPage < totalPages and colors.white or colors.brown)
 
         -- 底部极简提示条
         local hint = tr("Space:Play  Left/Right:Track  T:Theme  Q:Quit", "空格:播放/暂停  左右:切歌  T:莫奈换色  Q:退出")
@@ -1329,8 +1397,20 @@ local function renderHostOrRemote(win, w, h, btnList)
         drawText(win, 2, infoY, curName, state.playing and colors.white or colors.brown, colors.black, w - 2)
         local isEggNow = (state.eggMsg ~= nil and os.clock() < (state.eggUntil or 0))
         local stDotCol = isEggNow and colors.yellow or (isPlayingNow and colors.lime or (state.paused and colors.orange or colors.brown))
-        local stTxt = "\7 " .. getStatusText()
-        local idxTxt = (#state.songs > 0) and string.format("%d / %d", state.playingIdx, #state.songs) or "0 / 0"
+        local curSongObj = state.songs[state.playingIdx]
+        local curFolderTag = (curSongObj and curSongObj.folder and curSongObj.folder ~= "Default") and (" [" .. curSongObj.folder .. "]") or ""
+        local stTxt = "\7 " .. getStatusText() .. curFolderTag
+        local idxTxt = "0 / 0"
+        if #state.songs > 0 then
+            if state.folderFilter ~= "ALL" then
+                local visP = getVisibleSongIndices()
+                local vPos = 1
+                for vi, idx in ipairs(visP) do if idx == state.playingIdx then vPos = vi break end end
+                idxTxt = string.format("%d / %d", vPos, #visP)
+            else
+                idxTxt = string.format("%d / %d", state.playingIdx, #state.songs)
+            end
+        end
         if isEggNow then
             drawText(win, 2, infoY + 1, stTxt, stDotCol, colors.black, w - 2)
         else
@@ -1360,46 +1440,94 @@ local function renderHostOrRemote(win, w, h, btnList)
         drawPill(win, btnList, "next",   cx + skipW + gap + fabW + gap, fabY + 1, skipW, ">|", colors.gray, colors.white)
         drawPill(win, btnList, "stop",   w - sideW,              fabY + 1, sideW, tr("STP", "停"), colors.gray, colors.red)
     else
-        -- ----- 手机 / 方屏页 2：Material 3 播放列表页（支持文件夹切换）-----
-        local vis = getVisibleSongIndices()
+        -- ----- 手机 / 方屏页 2：Material 3 分类目录 / 播放列表页 -----
         local hasFolders = (#state.folders > 1)
+        local inFolderDir = (hasFolders and state.listView == "folders")
         local listTop = 3
-        if hasFolders then
-            drawPill(win, btnList, "fld_prev", 2, listTop, 3, "\17", colors.lightGray, colors.white)
-            drawPill(win, btnList, "fld_next", w - 3, listTop, 3, "\16", colors.lightGray, colors.white)
-            drawPill(win, btnList, "fld_next", 6, listTop, math.max(4, w - 10), folderDisplayName(state.folderFilter), colors.cyan, colors.black)
+        local curPage, totalPages = 1, 1
+
+        if inFolderDir then
+            fillRect(win, 2, listTop, w - 2, 1, colors.blue)
+            drawText(win, 3, listTop, tr("Folders", "分类目录"), colors.white, colors.blue)
+            local dirCnt = string.format("%d%s", #state.folders - 1, tr(" dirs", "个分类"))
+            drawText(win, w - utf8Width(dirCnt) - 1, listTop, dirCnt, colors.cyan, colors.blue)
             listTop = 4
-        end
-        local listRows = math.max(3, h - listTop - 3)
-        local totalPages = math.max(1, math.ceil(math.max(1, #vis) / listRows))
-        if state.page > totalPages then state.page = totalPages end
-        if state.page < 1 then state.page = 1 end
 
-        fillRect(win, 2, listTop, w - 2, listRows, colors.gray)
-        if #vis == 0 then
-            drawText(win, 3, listTop + 1, isRemote and tr("Tap Sync below", "点击下方同步歌单") or tr("No tracks in folder", "当前文件夹暂无曲目"), colors.brown, colors.gray, w - 4)
-        else
-            local sIdx = (state.page - 1) * listRows + 1
-            local eIdx = math.min(#vis, sIdx + listRows - 1)
-            for vi = sIdx, eIdx do
-                local i = vis[vi]
-                local rowY = listTop + (vi - sIdx)
-                local isSel = (i == state.selectedIdx)
-                local isPlay = (state.playing and i == state.playingIdx)
-                local rowBg = isSel and colors.blue or colors.gray
+            local listRows = math.max(3, h - listTop - 3)
+            totalPages = math.max(1, math.ceil(math.max(1, #state.folders) / listRows))
+            if state.folderPage > totalPages then state.folderPage = totalPages end
+            if state.folderPage < 1 then state.folderPage = 1 end
+            curPage = state.folderPage
+
+            fillRect(win, 2, listTop, w - 2, listRows, colors.gray)
+            local playFolder = (state.playing and state.songs[state.playingIdx]) and state.songs[state.playingIdx].folder or nil
+            local sIdx = (curPage - 1) * listRows + 1
+            local eIdx = math.min(#state.folders, sIdx + listRows - 1)
+            for fi = sIdx, eIdx do
+                local fName = state.folders[fi]
+                local rowY = listTop + (fi - sIdx)
+                local isAct = (fName == state.folderFilter)
+                local isPlayDir = (playFolder ~= nil and fName == playFolder)
+                local rowBg = isAct and colors.blue or colors.gray
+                local fLbl = (fName == "ALL") and tr("All Tracks", "全部歌曲") or folderDisplayName(fName)
+                local fCnt = tostring(state.folderCounts[fName] or 0)
+
                 fillRect(win, 2, rowY, w - 2, 1, rowBg)
-                drawText(win, 3, rowY, isPlay and "\16" or "\7", isPlay and colors.lime or colors.lightGray, rowBg)
-                drawText(win, 5, rowY, state.songs[i].name,
-                    isPlay and colors.lime or (isSel and colors.yellow or colors.white), rowBg, w - 6)
-                table.insert(btnList, { id = "song_" .. i, x1 = 2, y1 = rowY, x2 = w - 1, y2 = rowY })
+                drawText(win, 3, rowY, isPlayDir and "\16" or (fName == "ALL" and "\4" or "+"),
+                    isPlayDir and colors.lime or (fName == "ALL" and colors.cyan or colors.yellow), rowBg)
+                drawText(win, 5, rowY, fLbl,
+                    isPlayDir and colors.lime or (isAct and colors.yellow or colors.white),
+                    rowBg, w - #fCnt - 7)
+                drawText(win, w - #fCnt - 1, rowY, fCnt, colors.brown, rowBg)
+                table.insert(btnList, { id = "fld_open_" .. fi, x1 = 2, y1 = rowY, x2 = w - 1, y2 = rowY })
             end
-        end
 
-        local navY = listTop + listRows
-        drawPill(win, btnList, "prev_p", 2,     navY, 4, "\17", colors.lightGray, colors.white)
-        local pStr = string.format("%d/%d", state.page, totalPages)
-        drawText(win, math.floor((w - #pStr) / 2) + 1, navY, pStr, colors.brown, colors.black)
-        drawPill(win, btnList, "next_p", w - 4, navY, 4, "\16", colors.lightGray, colors.white)
+            local navY = listTop + listRows
+            drawPill(win, btnList, "prev_p", 2,     navY, 4, "\17", colors.lightGray, colors.white)
+            local pStr = string.format("%d/%d", curPage, totalPages)
+            drawText(win, math.floor((w - #pStr) / 2) + 1, navY, pStr, colors.brown, colors.black)
+            drawPill(win, btnList, "next_p", w - 4, navY, 4, "\16", colors.lightGray, colors.white)
+        else
+            local vis = getVisibleSongIndices()
+            if hasFolders then
+                local backW = 8
+                drawPill(win, btnList, "fld_back", 2, listTop, backW, tr("< Dirs", "< 分类"), colors.lightGray, colors.yellow)
+                local fTitle = folderDisplayName(state.folderFilter) .. " (" .. #vis .. ")"
+                drawPill(win, btnList, "fld_next", 3 + backW, listTop, math.max(4, w - backW - 3), fTitle, colors.cyan, colors.black)
+                listTop = 4
+            end
+            local listRows = math.max(3, h - listTop - 3)
+            totalPages = math.max(1, math.ceil(math.max(1, #vis) / listRows))
+            if state.page > totalPages then state.page = totalPages end
+            if state.page < 1 then state.page = 1 end
+            curPage = state.page
+
+            fillRect(win, 2, listTop, w - 2, listRows, colors.gray)
+            if #vis == 0 then
+                drawText(win, 3, listTop + 1, isRemote and tr("Tap Sync below", "点击下方同步歌单") or tr("No tracks in folder", "当前文件夹暂无曲目"), colors.brown, colors.gray, w - 4)
+            else
+                local sIdx = (curPage - 1) * listRows + 1
+                local eIdx = math.min(#vis, sIdx + listRows - 1)
+                for vi = sIdx, eIdx do
+                    local i = vis[vi]
+                    local rowY = listTop + (vi - sIdx)
+                    local isSel = (i == state.selectedIdx)
+                    local isPlay = (state.playing and i == state.playingIdx)
+                    local rowBg = isSel and colors.blue or colors.gray
+                    fillRect(win, 2, rowY, w - 2, 1, rowBg)
+                    drawText(win, 3, rowY, isPlay and "\16" or "\7", isPlay and colors.lime or colors.lightGray, rowBg)
+                    drawText(win, 5, rowY, state.songs[i].name,
+                        isPlay and colors.lime or (isSel and colors.yellow or colors.white), rowBg, w - 6)
+                    table.insert(btnList, { id = "song_" .. i, x1 = 2, y1 = rowY, x2 = w - 1, y2 = rowY })
+                end
+            end
+
+            local navY = listTop + listRows
+            drawPill(win, btnList, "prev_p", 2,     navY, 4, "\17", colors.lightGray, colors.white)
+            local pStr = string.format("%d/%d", curPage, totalPages)
+            drawText(win, math.floor((w - #pStr) / 2) + 1, navY, pStr, colors.brown, colors.black)
+            drawPill(win, btnList, "next_p", w - 4, navY, 4, "\16", colors.lightGray, colors.white)
+        end
     end
 
     -- Android Material 3 单行底部胶囊导航栏（去掉多余顶灰条，留出上方呼吸感）
@@ -2105,10 +2233,18 @@ local function handleHostAction(action, arg)
         drawUI()
         broadcastState(true)
     elseif action == "prev_p" then
-        state.page = math.max(1, state.page - 1)
+        if #state.folders > 1 and state.listView == "folders" then
+            state.folderPage = math.max(1, (state.folderPage or 1) - 1)
+        else
+            state.page = math.max(1, state.page - 1)
+        end
         drawUI()
     elseif action == "next_p" then
-        state.page = state.page + 1
+        if #state.folders > 1 and state.listView == "folders" then
+            state.folderPage = (state.folderPage or 1) + 1
+        else
+            state.page = state.page + 1
+        end
         drawUI()
     end
 end
@@ -2198,18 +2334,38 @@ local function handleButtonClick(id)
         state.pocketTab = "list"
         drawUI()
         return
+    elseif id == "fld_back" then
+        if #state.folders > 1 then
+            state.listView = "folders"
+            drawUI()
+        end
+        return
     elseif id == "fld_prev" then
         cycleFolder(-1)
+        state.listView = "songs"
         drawUI()
         return
     elseif id == "fld_next" then
         cycleFolder(1)
+        state.listView = "songs"
         drawUI()
+        return
+    elseif id:sub(1, 9) == "fld_open_" then
+        local fi = tonumber(id:sub(10))
+        if fi and state.folders[fi] then
+            state.folderFilter = state.folders[fi]
+            state.listView = "songs"
+            state.page = 1
+            local vis = getVisibleSongIndices()
+            if #vis > 0 then state.selectedIdx = vis[1] end
+            drawUI()
+        end
         return
     elseif id:sub(1, 8) == "fld_set_" then
         local fi = tonumber(id:sub(9))
         if fi and state.folders[fi] then
             state.folderFilter = state.folders[fi]
+            state.listView = "songs"
             state.page = 1
             local vis = getVisibleSongIndices()
             if #vis > 0 then state.selectedIdx = vis[1] end
@@ -2456,6 +2612,7 @@ local function uiAndNetworkLoop()
                 if msg.posBytes ~= nil and not state.draggingSeek then state.posBytes = msg.posBytes end
                 if msg.songs then
                     state.songs = msg.songs
+                    rebuildFolders(false)
                     if state.selectedIdx > #state.songs then state.selectedIdx = 1 end
                 end
                 drawUI()
