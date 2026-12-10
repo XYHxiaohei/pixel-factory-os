@@ -32,7 +32,7 @@
 在 Minecraft 的任意 **高级电脑** 或 **高级袖珍电脑** 终端中执行：
 
 ```
-wget run https://raw.githubusercontent.com/<YOUR_GITHUB_USER>/<YOUR_REPO_NAME>/main/install.lua
+wget run https://raw.githubusercontent.com/XYHxiaohei/pixel-factory-os/main/install.lua
 
 ```
 
