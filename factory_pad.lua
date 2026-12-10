@@ -12,6 +12,8 @@ local CONFIG = {
     CN_CHAR_WIDTH   = 2,    -- 中文字符占宽（默认 2 格全角；若字体偏窄改 1）
     FACTORY_CHANNEL = 6699, -- 工厂主机无线频道
     MUSIC_CHANNEL   = 6688, -- 点唱机主机无线频道
+    DRONE_CHANNEL   = 6677, -- 无人机飞控无线频道（未检测到无人机时自动屏蔽入口）
+    DRONE_TIMEOUT   = 6.0,  -- 超过 6 秒无心跳视为未识别到无人机
     DEFAULT_QTY     = 16,   -- 工厂默认下单数量
     SYNC_INTERVAL   = 2.0   -- 未连接时自动重连间隔（秒）
 }
@@ -263,6 +265,7 @@ local KIND_META = {
 }
 
 local PLAY_MODES    = { "ALL", "ONE", "RND" }
+local SPEED_PRESETS = { 0.75, 0.85, 1.0, 1.25, 1.5, 2.0 }
 local PLAY_MODES_CN = { "列表", "单曲", "随机" }
 
 -- [3. 双频道无线调制解调器]
@@ -288,6 +291,7 @@ local function findModem()
     if modem then
         pcall(modem.open, CONFIG.FACTORY_CHANNEL)
         pcall(modem.open, CONFIG.MUSIC_CHANNEL)
+        pcall(modem.open, CONFIG.DRONE_CHANNEL)
     end
     return modem ~= nil
 end
@@ -307,9 +311,32 @@ local function sendMusicCmd(action, arg)
     return pcall(modem.transmit, CONFIG.MUSIC_CHANNEL, CONFIG.MUSIC_CHANNEL, pkt)
 end
 
+local function sendDroneCmd(action, extra)
+    if not modem then return false end
+    local pkt = extra or {}
+    pkt.kind = "drone_cmd"
+    pkt.action = action
+    pkt.ch = CONFIG.DRONE_CHANNEL
+    return pcall(modem.transmit, CONFIG.DRONE_CHANNEL, CONFIG.DRONE_CHANNEL, pkt)
+end
+
 -- [4. 全局手机 OS 状态（同时保存工厂与音乐两套实时数据）]
 local osState = {
     running  = true,
+    drone    = {
+        lastSeen = -999,
+        subTab   = "hud",  -- "hud" (雷达仪表台) | "xyz" (大按钮坐标与航点台)
+        stepSize = 10,     -- 当前坐标步进：1 / 5 / 10 / 50
+        wp1      = nil,    -- 快捷航点 P1 { x, y, z }
+        wp2      = nil,    -- 快捷航点 P2 { x, y, z }
+        armed    = false,
+        mode     = "GOTO",
+        locked   = false,
+        x = 0, y = 0, z = 0,
+        tx = 0, ty = 0, tz = 0,
+        vy = 0, tilt = 0, hdg = 0, hz = 0, mass = 0, trim = 0,
+        status = "OFFLINE",
+    },
     app      = "home", -- "home" | "factory" | "cart" | "music" | "settings"
     themeIdx = 4, -- 默认黄铜黑 (Brass)
     spin     = 0,
@@ -394,6 +421,8 @@ local osState = {
         paused      = false,
         volume      = 1.5,
         modeIdx     = 1,
+        speedIdx    = 3,
+        speed       = 1.0,
         status      = "Ready",
         nowTitle    = "-",
         localAudio  = true, -- 若 Pad 装有扬声器，是否直接随身播放主机发来的音频流
@@ -408,6 +437,10 @@ local osState = {
         dragVolBar  = nil
     }
 }
+
+local function isDroneOnline()
+    return osState.drone and (os.clock() - (osState.drone.lastSeen or -999)) <= CONFIG.DRONE_TIMEOUT
+end
 
 local function setToast(msg, dur)
     osState.toast = msg or ""
@@ -795,8 +828,16 @@ local function renderHome(win, w, h)
     -- 1. Pixel At-a-Glance 时钟与工厂一眼概览（第 2..4 行）
     local dayNum = os.day and os.day() or 1
     local glanceTop = string.format("%s %d  %s", tr("Day", "第"), dayNum, CONFIG.ENABLE_CN_UI and "天" or "")
-    drawText(win, 2, 2, glanceTop, colors.brown, colors.black, w - 12)
     local gemW = 9
+    if isDroneOnline() then
+        local dr = osState.drone
+        local drW = 7
+        drawText(win, 2, 2, glanceTop, colors.brown, colors.black, math.max(4, w - gemW - drW - 3))
+        drawPill(win, "open_drone", w - gemW - drW - 1, 2, drW,
+            tr("> FLY", "✈飞控"), dr.armed and colors.lime or colors.blue, dr.armed and colors.black or colors.cyan)
+    else
+        drawText(win, 2, 2, glanceTop, colors.brown, colors.black, w - 12)
+    end
     drawPill(win, "open_gemini", w - gemW, 2, gemW, ico("*", "✦") .. " Gemini", colors.purple, colors.white)
 
     local facSummary = ""
@@ -1327,6 +1368,11 @@ local function renderMusicApp(win, w, h)
             or (isPlayNow and "\14  PIXEL AUDIO  \14" or "\14  PAUSED / IDLE")
         drawText(win, 2 + math.floor(math.max(0, (w - 2) - #artTxt) / 2), midY, artTxt,
             mus.synced and colors.lime or colors.orange, colors.blue, w - 2)
+        local curSpd = mus.speed or SPEED_PRESETS[mus.speedIdx] or 1.0
+        local spdLbl = string.format("%.2gx", curSpd)
+        if not string.find(spdLbl, "%.") then spdLbl = string.format("%.1fx", curSpd) end
+        drawPill(win, "m_speed", w - 6, 4, 6, spdLbl,
+            curSpd ~= 1.0 and colors.cyan or colors.lightGray, curSpd ~= 1.0 and colors.black or colors.white)
 
         -- 曲目标题 + 状态与编号两端对齐
         local curTitle = mus.playing and mus.nowTitle or (mus.synced and tr("Ready to play", "点唱机待机中") or tr("Offline", "未连接"))
@@ -2162,8 +2208,143 @@ local function renderGeminiApp(win, w, h)
     drawPill(win, actId,      half + 3, 18, w - half - 3, actLbl, actBg, actFg)
 end
 
+-- [12.5 应用：无人机航空仪表台 & 坐标航点（仅在线时显示，26x20 双页大按钮重构）]
+local function renderDroneApp(win, w, h)
+    local dr = osState.drone
+    local dx = (dr.tx or 0) - (dr.x or 0)
+    local dy = (dr.ty or 0) - (dr.y or 0)
+    local dz = (dr.tz or 0) - (dr.z or 0)
+    local distH = math.sqrt(dx * dx + dz * dz)
+    local dist3 = math.sqrt(dx * dx + dy * dy + dz * dz)
+
+    -- 1. 顶部双页分段标签栏（第 2 行）
+    fillRect(win, 1, 2, w, 1, colors.gray)
+    local isHud = (dr.subTab ~= "xyz")
+    drawPill(win, "dr_tab_hud", 2,  2, 7, tr(" RADAR ", " 仪表 "), isHud and colors.blue or colors.lightGray, isHud and colors.yellow or colors.brown)
+    drawPill(win, "dr_tab_xyz", 10, 2, 7, tr("  XYZ  ", " 坐标 "), (not isHud) and colors.blue or colors.lightGray, (not isHud) and colors.yellow or colors.brown)
+
+    local stTag = dr.armed and (dr.locked and "OK" or "FLY") or "SAFE"
+    local stBg  = dr.armed and (dr.locked and colors.lime or colors.cyan) or colors.orange
+    drawPill(win, "dr_arm", w - 5, 2, 5, stTag, stBg, colors.black)
+
+    if isHud then
+        -- ==================== TAB 1: 航空主仪表台（雷达 + 高度带 + 大按钮） ====================
+        -- 左卡片：2D 实时航点雷达（cols 2..16, rows 4..10）
+        local rx, ry, rw, rh = 2, 4, 15, 7
+        fillRect(win, rx, ry, rw, rh, colors.gray)
+        fillRect(win, rx + 1, ry + 1, rw - 2, rh - 2, colors.black)
+
+        -- 雷达十字准星（中心 = 无人机当前位置，上=-Z北，右=+X东）
+        local cx = rx + math.floor(rw / 2)
+        local cy = ry + math.floor(rh / 2)
+        for ix = rx + 1, rx + rw - 2 do drawText(win, ix, cy, "-", colors.gray, colors.black) end
+        for iy = ry + 1, ry + rh - 2 do drawText(win, cx, iy, "|", colors.gray, colors.black) end
+        drawText(win, cx, ry, "N", colors.brown, colors.gray)
+        drawText(win, rx + 1, ry, string.format("%2dHz", dr.hz or 0), colors.lightGray, colors.gray)
+
+        -- 无人机中心点 & 目标信标点
+        if distH <= 1.5 then
+            drawText(win, cx, cy, ico("O", "◎"), colors.lime, colors.black)
+        else
+            drawText(win, cx, cy, "+", colors.white, colors.black)
+            local scale = math.max(10.0, distH)
+            local ox = math.floor((dx / scale) * 5 + 0.5)
+            local oz = math.floor((dz / scale) * 2 + 0.5)
+            local bx = math.max(rx + 1, math.min(rx + rw - 2, cx + ox))
+            local by = math.max(ry + 1, math.min(ry + rh - 2, cy + oz))
+            drawText(win, bx, by, ico("*", "◆"), colors.cyan, colors.black)
+        end
+        local dLabel = dr.locked and tr(" LOCKED ", " 已到位 ") or string.format(" D:%4.1fm ", dist3)
+        drawText(win, rx + 2, ry + rh - 1, dLabel, dr.locked and colors.lime or colors.yellow, colors.gray, rw - 4)
+
+        -- 右卡片：实时高度带 & 升降趋势（cols 18..25, rows 4..10）
+        local ax, ay, aw, ah = 18, 4, w - 18, 7
+        fillRect(win, ax, ay, aw, ah, colors.gray)
+        drawText(win, ax + 1, ay, tr("ALT", "高度"), colors.yellow, colors.gray)
+        local vy = dr.vy or 0
+        local arrow = (vy > 0.25) and ico("^", "▲") or ((vy < -0.25) and ico("v", "▼") or "=")
+        local aCol  = (vy > 0.25) and colors.lime or ((vy < -0.25) and colors.orange or colors.cyan)
+        drawText(win, ax + aw - 2, ay, arrow, aCol, colors.gray)
+
+        drawText(win, ax + 1, ay + 2, string.format("%5.0f", dr.y or 0), colors.white, colors.blue, aw - 2)
+        drawText(win, ax + 1, ay + 3, string.format("T:%3.0f", dr.ty or 0), colors.cyan, colors.gray, aw - 2)
+        drawText(win, ax + 1, ay + 4, string.format("%+.1fm", dy), math.abs(dy) <= 0.8 and colors.lime or colors.orange, colors.gray, aw - 2)
+        drawText(win, ax + 1, ay + 5, string.format("V%+.1f", vy), colors.brown, colors.gray, aw - 2)
+        drawText(win, ax + 1, ay + 6, string.format("%3dkg", math.floor((dr.mass or 0) + 0.5)), colors.brown, colors.gray, aw - 2)
+
+        -- 坐标单行紧凑摘要（第 12 行）
+        drawText(win, 2, 12, string.format("X:%-5.0f Z:%-5.0f  T:%2.0f", dr.x or 0, dr.z or 0, dr.tilt or 0), colors.white, colors.black, w - 2)
+
+        -- 2 行高超大核心控制键（第 14..15 行）
+        local halfW = math.floor((w - 3) / 2)
+        drawPill(win, "dr_arm",  2, 14, halfW,
+            dr.armed and tr("DISARM", " 上锁 ") or tr("  ARM ", " 解锁 "),
+            dr.armed and colors.orange or colors.lime, colors.black, 2)
+        drawPill(win, "dr_kill", 3 + halfW, 14, w - 3 - halfW,
+            tr(" KILL ", " 急停 "), colors.red, colors.white, 2)
+
+        -- 快捷航行胶囊（第 17 行）
+        local triW = math.floor((w - 4) / 3)
+        drawPill(win, "dr_here", 2, 17, triW, tr("HERE", "悬停"), colors.gray, colors.white)
+        drawPill(win, "dr_home", 3 + triW, 17, triW, tr("HOME", "返航"), colors.gray, colors.lime)
+        drawPill(win, "dr_mode", 4 + triW * 2, 17, w - 4 - triW * 2, dr.mode or "GOTO", colors.blue, colors.cyan)
+
+    else
+        -- ==================== TAB 2: 大按钮坐标调点台 + P1/P2 一键航点 ====================
+        -- 步进倍率选择条（第 4 行）
+        drawText(win, 2, 4, tr("STEP", "步进"), colors.brown, colors.black)
+        local steps = { 1, 5, 10, 50 }
+        local sx = 7
+        for _, sv in ipairs(steps) do
+            local sel = (dr.stepSize == sv)
+            local lbl = tostring(sv)
+            local bw = #lbl + 2
+            drawPill(win, "dr_step_" .. lbl, sx, 4, bw, lbl, sel and colors.yellow or colors.gray, sel and colors.black or colors.white)
+            sx = sx + bw + 1
+        end
+
+        -- 三张 2 行高大按钮轴卡片（X: 6..7, Y: 9..10, Z: 12..13）
+        local axes = {
+            { k = "x", lbl = "X", val = dr.tx or 0, err = dx, y = 6,  col = colors.red  },
+            { k = "y", lbl = "Y", val = dr.ty or 0, err = dy, y = 9,  col = colors.lime },
+            { k = "z", lbl = "Z", val = dr.tz or 0, err = dz, y = 12, col = colors.cyan },
+        }
+        for _, ax in ipairs(axes) do
+            fillRect(win, 2, ax.y, w - 2, 2, colors.gray)
+            -- 左侧彩色识别竖条
+            drawText(win, 2, ax.y,     ax.lbl, colors.black, ax.col)
+            drawText(win, 2, ax.y + 1, " ",    colors.black, ax.col)
+            -- 超大 [-] 按钮 (4x2)
+            drawPill(win, "dr_big_" .. ax.k .. "_m", 4, ax.y, 4, "-", colors.lightGray, colors.orange, 2)
+            -- 中间数值与差值显示
+            local valStr = string.format("%7.0f", ax.val)
+            local errStr = string.format("%+6.0fm", ax.err)
+            drawText(win, 9, ax.y,     valStr, colors.white, colors.blue, 9)
+            drawText(win, 9, ax.y + 1, errStr, math.abs(ax.err) <= 1.2 and colors.lime or colors.brown, colors.gray, 9)
+            -- 超大 [+] 按钮 (4x2)
+            drawPill(win, "dr_big_" .. ax.k .. "_p", w - 4, ax.y, 4, "+", colors.lightGray, colors.lime, 2)
+        end
+
+        -- 底部快捷操作 + P1/P2 记忆航点（第 15、17 行）
+        local triW = math.floor((w - 4) / 3)
+        drawPill(win, "dr_here", 2, 15, triW, tr("SYNC", "同步"), colors.blue, colors.white)
+        drawPill(win, "dr_home", 3 + triW, 15, triW, tr("HOME", "返航"), colors.gray, colors.lime)
+        drawPill(win, "dr_kill", 4 + triW * 2, 15, w - 4 - triW * 2, tr("KILL", "急停"), colors.red, colors.white)
+
+        local qw = math.floor((w - 5) / 4)
+        drawPill(win, "dr_save_p1", 2,            17, qw, tr("S:P1", "存P1"), colors.gray, colors.yellow)
+        drawPill(win, "dr_go_p1",   3 + qw,       17, qw, tr("G:P1", "飞P1"), dr.wp1 and colors.blue or colors.lightGray, dr.wp1 and colors.lime or colors.brown)
+        drawPill(win, "dr_save_p2", 4 + qw * 2,   17, qw, tr("S:P2", "存P2"), colors.gray, colors.yellow)
+        drawPill(win, "dr_go_p2",   5 + qw * 3,   17, w - 5 - qw * 3, tr("G:P2", "飞P2"), dr.wp2 and colors.blue or colors.lightGray, dr.wp2 and colors.cyan or colors.brown)
+    end
+end
+
 -- [13. 统一渲染入口]
 local function drawUI()
+    if osState.app == "drone" and not isDroneOnline() then
+        osState.app = "home"
+        setToast(tr("Drone offline", "未检测到无人机"), 2.0)
+    end
     local win, w, h, isBuffered = getCanvas()
     if isBuffered then win.setVisible(false) end
     osState.buttons = {}
@@ -2187,6 +2368,8 @@ local function drawUI()
         renderMusicApp(win, w, h)
     elseif osState.app == "gemini" then
         renderGeminiApp(win, w, h)
+    elseif osState.app == "drone" then
+        renderDroneApp(win, w, h)
     else
         renderSettingsApp(win, w, h)
     end
@@ -2214,6 +2397,73 @@ local function handleButton(id)
         osState.app = "fluids"
         sendFactoryCmd("vault_sync")
     elseif id == "open_music" then osState.app = "music"
+    elseif id == "open_drone" then
+        if isDroneOnline() then
+            osState.app = "drone"
+            sendDroneCmd("ping")
+        else
+            setToast(tr("No drone detected", "未识别到无人机"), 2.0)
+        end
+    elseif id == "dr_arm" then
+        sendDroneCmd(osState.drone.armed and "disarm" or "arm")
+    elseif id == "dr_kill" then
+        sendDroneCmd("kill")
+        setToast(tr("DRONE KILL SENT", "已发送无人机急停"), 2.0)
+    elseif id == "dr_here" then
+        sendDroneCmd("here")
+    elseif id == "dr_home" then
+        sendDroneCmd("home")
+    elseif id == "dr_mode" then
+        sendDroneCmd("mode")
+    elseif id == "dr_tab_hud" then
+        osState.drone.subTab = "hud"
+    elseif id == "dr_tab_xyz" then
+        osState.drone.subTab = "xyz"
+    elseif id == "dr_save_p1" then
+        local dr = osState.drone
+        dr.wp1 = { x = math.floor((dr.x or 0) + 0.5), y = math.floor((dr.y or 0) + 0.5), z = math.floor((dr.z or 0) + 0.5) }
+        setToast(string.format("P1: %d,%d,%d", dr.wp1.x, dr.wp1.y, dr.wp1.z), 2.0)
+    elseif id == "dr_go_p1" then
+        local wp = osState.drone.wp1
+        if wp then
+            sendDroneCmd("goto", { x = wp.x, y = wp.y, z = wp.z })
+            osState.drone.tx, osState.drone.ty, osState.drone.tz = wp.x, wp.y, wp.z
+            setToast(tr("Flying -> P1", "飞往航点 P1"), 2.0)
+        else
+            setToast(tr("Save P1 first", "请先点 存P1"), 1.8)
+        end
+    elseif id == "dr_save_p2" then
+        local dr = osState.drone
+        dr.wp2 = { x = math.floor((dr.x or 0) + 0.5), y = math.floor((dr.y or 0) + 0.5), z = math.floor((dr.z or 0) + 0.5) }
+        setToast(string.format("P2: %d,%d,%d", dr.wp2.x, dr.wp2.y, dr.wp2.z), 2.0)
+    elseif id == "dr_go_p2" then
+        local wp = osState.drone.wp2
+        if wp then
+            sendDroneCmd("goto", { x = wp.x, y = wp.y, z = wp.z })
+            osState.drone.tx, osState.drone.ty, osState.drone.tz = wp.x, wp.y, wp.z
+            setToast(tr("Flying -> P2", "飞往航点 P2"), 2.0)
+        else
+            setToast(tr("Save P2 first", "请先点 存P2"), 1.8)
+        end
+    elseif id:sub(1, 8) == "dr_step_" then
+        local sv = tonumber(id:sub(9))
+        if sv then osState.drone.stepSize = sv end
+    elseif id:sub(1, 7) == "dr_big_" then
+        local axKey, op = id:match("^dr_big_([xyz])_([mp])$")
+        if axKey then
+            local delta = (osState.drone.stepSize or 10) * ((op == "m") and -1 or 1)
+            sendDroneCmd("step", { axis = axKey, delta = delta })
+            local tKey = "t" .. axKey
+            osState.drone[tKey] = (osState.drone[tKey] or 0) + delta
+        end
+    elseif id:sub(1, 3) == "dr_" then
+        local axKey, op, stepStr = id:match("^dr_([xyz])_([mp])(%d+)$")
+        if axKey and stepStr then
+            local delta = tonumber(stepStr) * ((op == "m") and -1 or 1)
+            sendDroneCmd("step", { axis = axKey, delta = delta })
+            local tKey = "t" .. axKey
+            osState.drone[tKey] = (osState.drone[tKey] or 0) + delta
+        end
     elseif id == "open_gemini" then
         osState.app = "gemini"
         osState.gem.manual = false
@@ -2246,6 +2496,7 @@ local function handleButton(id)
         findModem()
         sendFactoryCmd("sync_req")
         sendMusicCmd("sync_req")
+        sendDroneCmd("ping")
         setToast(tr("Syncing hosts...", "正在同步全部主机..."))
 
     -- 工厂 App 交互
@@ -2493,6 +2744,7 @@ local function handleButton(id)
     elseif id == "m_next" then sendMusicCmd("next")
     elseif id == "m_stop" then sendMusicCmd("stop")
     elseif id == "m_mode" then sendMusicCmd("mode")
+    elseif id == "m_speed" then sendMusicCmd("speed")
     elseif id == "m_vdn"  then sendMusicCmd("vol_dn")
     elseif id == "m_vup"  then sendMusicCmd("vol_up")
     elseif id == "m_toggle" then
@@ -2535,7 +2787,26 @@ end
 
 -- [14.5 无线数据包处理 & Pixel OS 开机动画]
 local function handleModemPacket(ch, msg)
-    if ch == CONFIG.FACTORY_CHANNEL and msg.kind == "factory_state" then
+    if ch == CONFIG.DRONE_CHANNEL and msg.kind == "drone_state" then
+        local dr = osState.drone
+        dr.lastSeen = os.clock()
+        dr.armed    = msg.armed == true
+        dr.mode     = msg.mode or "GOTO"
+        dr.locked   = msg.locked == true
+        dr.x        = tonumber(msg.x) or dr.x
+        dr.y        = tonumber(msg.y) or dr.y
+        dr.z        = tonumber(msg.z) or dr.z
+        dr.tx       = tonumber(msg.tx) or dr.tx
+        dr.ty       = tonumber(msg.ty) or dr.ty
+        dr.tz       = tonumber(msg.tz) or dr.tz
+        dr.vy       = tonumber(msg.vy) or 0
+        dr.tilt     = tonumber(msg.tilt) or 0
+        dr.hz       = tonumber(msg.hz) or 0
+        dr.mass     = tonumber(msg.mass) or 0
+        dr.trim     = tonumber(msg.trim) or 0
+        dr.status   = tostring(msg.status or "")
+        return
+    elseif ch == CONFIG.FACTORY_CHANNEL and msg.kind == "factory_state" then
         local fac = osState.fac
         fac.synced        = true
         if type(msg.modLabels) == "table" then fac.modLabels = msg.modLabels end
@@ -2594,6 +2865,25 @@ local function handleModemPacket(ch, msg)
         if localSpeaker and osState.mus.localAudio and dfpwm then
             if msg.reset or not rxDecoder then rxDecoder = dfpwm.make_decoder() end
             local pcm = rxDecoder(msg.data)
+        local spd = osState.mus.speed or 1.0
+        if pcm and math.abs(spd - 1.0) >= 0.01 and #pcm >= 2 then
+            local n = #pcm
+            local outLen = math.max(1, math.floor(n / spd))
+            local res = {}
+            local floor = math.floor
+            for i = 1, outLen do
+                local pos = (i - 1) * spd + 1
+                local idx = floor(pos)
+                if idx >= n then res[i] = pcm[n]
+                else
+                    local frac = pos - idx
+                    local v = pcm[idx] + (pcm[idx + 1] - pcm[idx]) * frac
+                    if v > 127 then v = 127 elseif v < -128 then v = -128 end
+                    res[i] = floor(v + 0.5)
+                end
+            end
+            pcm = res
+        end
             local vol = osState.mus.volume or 1.5
             if vol > 3.0 then
                 local gain = 1.0 + ((vol - 3.0) / 3.0) * 2.0
@@ -2619,6 +2909,8 @@ local function handleModemPacket(ch, msg)
         mus.playingIdx = msg.playingIdx or mus.playingIdx
         mus.volume     = msg.volume or mus.volume
         mus.modeIdx    = msg.modeIdx or mus.modeIdx
+        if msg.speedIdx then mus.speedIdx = msg.speedIdx end
+        if msg.speed then mus.speed = msg.speed end
         mus.status     = msg.status or mus.status
         mus.nowTitle   = msg.nowTitle or "-"
         if msg.totalBytes ~= nil then mus.totalBytes = msg.totalBytes end
@@ -2784,6 +3076,7 @@ applyPalette()
 if modem then
     sendFactoryCmd("sync_req")
     sendMusicCmd("sync_req")
+    sendDroneCmd("ping")
 end
 runBootAnimation()
 drawUI()
@@ -2798,6 +3091,7 @@ while osState.running do
         if modem and (osState.spin % 2 == 0) then
             if not osState.fac.synced then sendFactoryCmd("sync_req") end
             if not osState.mus.synced then sendMusicCmd("sync_req") end
+            if not isDroneOnline() then sendDroneCmd("ping") end
         end
         drawUI()
         tickTimer = os.startTimer(1)
