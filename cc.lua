@@ -14,7 +14,7 @@ local CONFIG = {
     -- [UI Language / 界面语言开关]
     -- false = Pure ASCII English (default, zero garbled text without Unicode mod)
     -- true  = Chinese UI (requires "CC: Tweaked Unicode Support" mod)
-    ENABLE_CN_UI       = false,
+    ENABLE_CN_UI       = true,
     CN_CHAR_WIDTH      = 2,      -- 中文字符占宽（默认 2 格全角；若字体偏窄改 1）
 
     -- 角色设置："host" | "receiver" | "remote"
@@ -24,7 +24,7 @@ local CONFIG = {
     -- MONITOR_NAME = ""           : 自动绑定第一个检测到的外接显示器
     -- MONITOR_NAME = "monitor_0"  : 锁定唯一外接显示器（避免抢占有线网络上的其他大屏）
     -- MONITOR_ONLY = true         : 仅在外接大屏渲染完整界面，电脑本体只显示精简状态提示（未接大屏或口袋电脑时自动回退到本体）
-    MONITOR_NAME       = "",
+    MONITOR_NAME       = "monitor_1",
     MONITOR_ONLY       = true,
     TOUCH_DEBOUNCE     = 0.16,   -- 160ms 大屏防抖，防止贴脸+网线双触发
 
@@ -288,6 +288,7 @@ local wirelessModem = nil
 local buffers = {}
 
 local PLAY_MODES = { "ALL", "ONE", "RND" }
+local SPEED_PRESETS = { 0.75, 0.85, 1.0, 1.25, 1.5, 2.0 }
 local PLAY_MODES_CN = { "列表", "单曲", "随机" }
 
 local state = {
@@ -305,6 +306,7 @@ local state = {
     paused      = false,
     volume      = CONFIG.DEFAULT_VOLUME,
     modeIdx     = 1,
+    speedIdx    = 3, -- 1.0x
     status      = "Ready",
     nowTitle    = "-",
     cmdQueue    = nil,
@@ -1145,6 +1147,11 @@ local function renderHostOrRemote(win, w, h, btnList)
         local stBg = isPlayingNow and colors.blue or colors.lightGray
         local stFg = isPlayingNow and colors.lime or colors.brown
         drawPill(win, nil, nil, leftX + 1, topY + 1, utf8Width(stLbl), stLbl, stBg, stFg)
+        local curSpd = SPEED_PRESETS[state.speedIdx] or 1.0
+        local spdLbl = string.format("%.2gx", curSpd)
+        if not string.find(spdLbl, "%.") then spdLbl = string.format("%.1fx", curSpd) end
+        drawPill(win, btnList, "speed", leftX + leftW - 14, topY + 1, 6, spdLbl,
+            curSpd ~= 1.0 and colors.cyan or colors.lightGray, curSpd ~= 1.0 and colors.black or colors.white)
         drawPill(win, btnList, "mode", leftX + leftW - 7, topY + 1, 6, modeLbl, colors.lightGray, colors.yellow)
 
         -- 曲目标题 + 曲目序号
@@ -1286,8 +1293,14 @@ local function renderHostOrRemote(win, w, h, btnList)
     drawText(win, 2, 1, "\14", colors.lime, colors.black)
     local tName = CONFIG.ENABLE_CN_UI and themeObj.cn or themeObj.name
     local tW = math.max(6, utf8Width(tName) + 2)
-    drawText(win, 4, 1, tr("Pixel Music", "Pixel 音乐"), colors.white, colors.black, math.max(4, w - tW - 5))
-    table.insert(btnList, { id = "title_egg", x1 = 2, y1 = 1, x2 = math.min(15, w - tW - 1), y2 = 1 })
+    local curSpd = SPEED_PRESETS[state.speedIdx] or 1.0
+    local spdLbl = string.format("%.2gx", curSpd)
+    if not string.find(spdLbl, "%.") then spdLbl = string.format("%.1fx", curSpd) end
+    local spdW = 6
+    drawText(win, 4, 1, tr("Pixel Music", "Pixel 音乐"), colors.white, colors.black, math.max(4, w - tW - spdW - 6))
+    table.insert(btnList, { id = "title_egg", x1 = 2, y1 = 1, x2 = math.min(15, w - tW - spdW - 2), y2 = 1 })
+    drawPill(win, btnList, "speed", w - tW - spdW - 1, 1, spdW, spdLbl,
+        curSpd ~= 1.0 and colors.cyan or colors.lightGray, curSpd ~= 1.0 and colors.black or colors.white)
     drawPill(win, btnList, "theme", w - tW, 1, tW, tName, colors.blue, colors.yellow)
 
     if state.pocketTab == "player" then
@@ -1505,6 +1518,8 @@ local function broadcastState(includeSongs)
         selectedIdx = state.selectedIdx,
         volume      = state.volume,
         modeIdx     = state.modeIdx,
+        speedIdx    = state.speedIdx,
+        speed       = SPEED_PRESETS[state.speedIdx] or 1.0,
         status      = state.status,
         nowTitle    = curSong and curSong.name or "-",
         posBytes    = state.posBytes or 0,
@@ -1539,9 +1554,32 @@ local function applyPcmBoost(buffer, vol)
     return out
 end
 
+local function applyPcmSpeed(buffer, speed)
+    if not speed or math.abs(speed - 1.0) < 0.01 then return buffer end
+    local n = #buffer
+    if n < 2 then return buffer end
+    local outLen = math.max(1, math.floor(n / speed))
+    local out = {}
+    local floor = math.floor
+    for i = 1, outLen do
+        local pos = (i - 1) * speed + 1
+        local idx = floor(pos)
+        if idx >= n then
+            out[i] = buffer[n]
+        else
+            local frac = pos - idx
+            local v = buffer[idx] + (buffer[idx + 1] - buffer[idx]) * frac
+            if v > 127 then v = 127 elseif v < -128 then v = -128 end
+            out[i] = floor(v + 0.5)
+        end
+    end
+    return out
+end
+
 local function playBufferOnSpeakers(buffer)
     local hwVol = math.min(3.0, state.volume)
-    local playBuf = applyPcmBoost(buffer, state.volume)
+    local curSpd = SPEED_PRESETS[state.speedIdx] or 1.0
+    local playBuf = applyPcmBoost(applyPcmSpeed(buffer, curSpd), state.volume)
     local slices = 3
     local curSlice = 1
     updateSpectrumFromPCM(playBuf, curSlice, slices)
@@ -2054,6 +2092,10 @@ local function handleHostAction(action, arg)
         end
     elseif action == "mode" then
         state.modeIdx = (state.modeIdx % #PLAY_MODES) + 1
+        drawUI()
+        broadcastState(false)
+    elseif action == "speed" then
+        state.speedIdx = (state.speedIdx % #SPEED_PRESETS) + 1
         drawUI()
         broadcastState(false)
     elseif action == "scan" then
