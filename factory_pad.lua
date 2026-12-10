@@ -8,7 +8,7 @@
 -- ============================================================
 
 local CONFIG = {
-    ENABLE_CN_UI    = false, -- UI language: false = English (default), true = Chinese (requires Unicode Support mod)
+    ENABLE_CN_UI    = true, -- UI language: false = English (default), true = Chinese (requires Unicode Support mod)
     CN_CHAR_WIDTH   = 2,    -- 中文字符占宽（默认 2 格全角；若字体偏窄改 1）
     FACTORY_CHANNEL = 6699, -- 工厂主机无线频道
     MUSIC_CHANNEL   = 6688, -- 点唱机主机无线频道
@@ -396,7 +396,16 @@ local osState = {
         modeIdx     = 1,
         status      = "Ready",
         nowTitle    = "-",
-        localAudio  = true -- 若 Pad 装有扬声器，是否直接随身播放主机发来的音频流
+        localAudio  = true, -- 若 Pad 装有扬声器，是否直接随身播放主机发来的音频流
+        folders     = { "ALL" },
+        folderFilter = "ALL",
+        posBytes    = 0,
+        totalBytes  = 0,
+        draggingSeek = false,
+        dragRatio   = 0,
+        dragBar     = nil,
+        draggingVol = false,
+        dragVolBar  = nil
     }
 }
 
@@ -1249,6 +1258,49 @@ local function renderCartApp(win, w, h)
 end
 
 -- [11. 应用 3：Pixel 音乐 App（播放器 / 歌单 双子页）]
+local function formatMusTime(sec)
+    if not sec or sec < 0 then return "--:--" end
+    local s = math.floor(sec + 0.5)
+    return string.format("%02d:%02d", math.floor(s / 60), s % 60)
+end
+
+local function rebuildPadMusFolders()
+    local mus = osState.mus
+    local seen = {}
+    local list = { "ALL" }
+    for _, s in ipairs(mus.songs or {}) do
+        local f = (type(s.folder) == "string" and s.folder ~= "") and s.folder or "ROOT"
+        if not seen[f] then
+            seen[f] = true
+            table.insert(list, f)
+        end
+    end
+    mus.folders = list
+    local found = false
+    for _, f in ipairs(list) do
+        if f == mus.folderFilter then found = true break end
+    end
+    if not found then mus.folderFilter = "ALL" end
+end
+
+local function getPadVisibleSongs()
+    local mus = osState.mus
+    local out = {}
+    for i, s in ipairs(mus.songs or {}) do
+        local f = (type(s.folder) == "string" and s.folder ~= "") and s.folder or "ROOT"
+        if mus.folderFilter == "ALL" or f == mus.folderFilter then
+            table.insert(out, i)
+        end
+    end
+    return out
+end
+
+local function padMusFolderLabel(f)
+    if f == "ALL" then return tr("All", "全部") end
+    if f == "ROOT" then return tr("Root", "根目录") end
+    return f
+end
+
 local function renderMusicApp(win, w, h)
     local mus = osState.mus
     local isPlayNow = (mus.playing and not mus.paused)
@@ -1262,8 +1314,13 @@ local function renderMusicApp(win, w, h)
     drawPill(win, "m_sync",       22, 2, w - 21, ico("R", "↻"), colors.lightGray, colors.white)
 
     if isPly then
-        -- 大号 Material You 封面卡片
-        local artH = math.max(5, h - 13)
+        -- 大号 Material You 封面卡片（为进度条留出紧凑清晰的空间）
+        local fabY  = h - 4
+        local volY  = fabY - 1
+        local progY = volY - 1
+        local infoY = progY - 2
+        local artH  = math.max(3, infoY - 5)
+
         fillRect(win, 2, 4, w - 2, artH, colors.blue)
         local midY = 4 + math.floor((artH - 1) / 2)
         local artTxt = (not mus.synced) and tr("LINKING 6688...", "正在连接点唱机...")
@@ -1271,30 +1328,72 @@ local function renderMusicApp(win, w, h)
         drawText(win, 2 + math.floor(math.max(0, (w - 2) - #artTxt) / 2), midY, artTxt,
             mus.synced and colors.lime or colors.orange, colors.blue, w - 2)
 
-        local infoY = 4 + artH + 1
+        -- 曲目标题 + 状态与编号两端对齐
         local curTitle = mus.playing and mus.nowTitle or (mus.synced and tr("Ready to play", "点唱机待机中") or tr("Offline", "未连接"))
         drawText(win, 2, infoY, curTitle, colors.white, colors.black, w - 2)
-        drawText(win, 2, infoY + 1, string.format("%s %d/%d  %s", tr("Track", "曲目"), mus.playingIdx, #mus.songs, modeLbl), colors.brown, colors.black, w - 2)
+        local idxTxt = string.format("%d/%d", mus.playingIdx, #mus.songs)
+        local stCol = isPlayNow and colors.lime or (mus.paused and colors.orange or colors.brown)
+        drawText(win, 2, infoY + 1, "\7 " .. (isPlayNow and tr("Playing", "播放中") or (mus.paused and tr("Paused", "已暂停") or tr("Idle", "待机"))), stCol, colors.black, math.max(4, w - #idxTxt - 4))
+        drawText(win, w - #idxTxt, infoY + 1, idxTxt, colors.brown, colors.black)
 
-        -- Material 3 音量滑块
-        local volY = infoY + 3
-        drawPill(win, "m_vdn", 2, volY, 3, "-", colors.lightGray, colors.white)
-        drawPill(win, "m_vup", w - 3, volY, 3, "+", colors.lightGray, colors.white)
-        local volPct = string.format("%d%%", math.floor(mus.volume / 3.0 * 100 + 0.5))
-        local trkW = w - 10 - #volPct
-        if trkW >= 4 then
-            local fill = math.floor((mus.volume / 3.0) * trkW + 0.5)
-            for i = 1, trkW do
-                local cx = 6 + i - 1
-                if i == fill and fill > 0 then drawText(win, cx, volY, "\7", colors.white, colors.black)
-                elseif i < fill then drawText(win, cx, volY, "\140", colors.lime, colors.black)
-                else drawText(win, cx, volY, "\140", colors.lightGray, colors.black) end
+        -- 反引号刻度可拖动进度条
+        local total = mus.totalBytes or 0
+        local ratio = mus.draggingSeek and math.max(0, math.min(1, mus.dragRatio or 0))
+            or ((total > 0) and math.max(0, math.min(1, (mus.posBytes or 0) / total)) or 0)
+        local curSec = mus.draggingSeek and (total > 0 and (ratio * total / 6000) or 0) or ((mus.posBytes or 0) / 6000)
+        local lTxt = formatMusTime(curSec)
+        local rTxt = (total > 0) and formatMusTime(total / 6000) or "--:--"
+        local pTrkX = 2 + #lTxt + 1
+        local pTrkW = (w - 2) - #lTxt - #rTxt - 2
+        local canSeek = (mus.playing and total > 0)
+        drawText(win, 2, progY, lTxt, mus.draggingSeek and colors.yellow or (canSeek and colors.cyan or colors.brown), colors.black)
+        if pTrkW >= 4 then
+            local knob = canSeek and (math.floor(ratio * (pTrkW - 1) + 0.5) + 1) or 0
+            for i = 1, pTrkW do
+                local cx = pTrkX + i - 1
+                if i == knob and knob > 0 then
+                    drawText(win, cx, progY, "\7", mus.draggingSeek and colors.yellow or colors.white, colors.black)
+                elseif i < knob then
+                    drawText(win, cx, progY, "`", mus.draggingSeek and colors.yellow or colors.lime, colors.black)
+                else
+                    drawText(win, cx, progY, "`", colors.lightGray, colors.black)
+                end
             end
-            drawText(win, 6 + trkW + 1, volY, volPct, colors.brown, colors.black)
+            table.insert(osState.buttons, { id = "m_seek_bar", x1 = pTrkX, y1 = progY, x2 = pTrkX + pTrkW - 1, y2 = progY })
+        end
+        drawText(win, w - #rTxt, progY, rTxt, colors.brown, colors.black)
+
+        -- 监听级滑动视窗 LED 音量柱（0..100% 绿黄橙红，继续点 > 推至 200% 红区增压）
+        local pct = math.floor((mus.volume / 3.0) * 100 + 0.5)
+        local isBoost = (pct > 100)
+        drawPill(win, "m_vdn", 2, volY, 3, isBoost and "\17" or "-", colors.lightGray, colors.white)
+        drawPill(win, "m_vup", w - 3, volY, 3, (pct >= 100 and pct < 200) and "\16" or "+",
+            isBoost and colors.red or colors.lightGray, isBoost and colors.black or colors.white)
+        local volTxt = string.format("%3d%%", pct)
+        local vSegX = 6
+        local vSegW = (w - 2) - 8 - #volTxt - 1
+        local winMax = math.max(100, pct)
+        local winMin = winMax - 100
+        if vSegW >= 4 then
+            for i = 1, vSegW do
+                local bx = vSegX + i - 1
+                local blockPct = winMin + (i / vSegW) * 100
+                local fg = colors.gray
+                if blockPct <= pct or (i == 1 and pct > 0) then
+                    if blockPct > 85 then fg = colors.red
+                    elseif blockPct > 70 then fg = colors.orange
+                    elseif blockPct > 52 then fg = colors.yellow
+                    else fg = colors.lime end
+                end
+                drawText(win, bx, volY, "\149", fg, colors.black)
+            end
+            table.insert(osState.buttons, { id = "m_vol_bar", x1 = vSegX, y1 = volY, x2 = vSegX + vSegW - 1, y2 = volY, winMin = winMin })
+            drawText(win, vSegX + vSegW + 1, volY, volTxt, (pct > 85) and colors.red or ((pct > 70) and colors.orange or colors.brown), colors.black)
+        else
+            drawText(win, 6, volY, volTxt, isBoost and colors.red or colors.lime, colors.black)
         end
 
         -- 大号 3 行高 Material You 播放 FAB
-        local fabY = h - 4
         local fabW = 8
         local cx = math.floor((w - (3 + 1 + fabW + 1 + 3)) / 2) + 1
         drawPill(win, "m_prev",   cx,      fabY + 1, 3, "|<", colors.gray, colors.white)
@@ -1304,21 +1403,30 @@ local function renderMusicApp(win, w, h)
         drawPill(win, "m_mode",   2,       fabY + 1, 4, modeLbl, colors.gray, colors.yellow)
         drawPill(win, "m_stop",   w - 4,   fabY + 1, 4, tr("STP", "停"), colors.gray, colors.pink)
     else
-        -- 歌单子页
+        -- 歌单子页（支持多级文件夹切换）
+        local vis = getPadVisibleSongs()
+        local hasFolders = (#(mus.folders or {}) > 1)
         local listTop = 4
-        local listRows = math.max(4, h - 7)
-        local totalPages = math.max(1, math.ceil(math.max(1, #mus.songs) / listRows))
+        if hasFolders then
+            drawPill(win, "m_fld_prev", 2,     listTop, 3, "\17", colors.lightGray, colors.white)
+            drawPill(win, "m_fld_next", w - 3, listTop, 3, "\16", colors.lightGray, colors.white)
+            drawPill(win, "m_fld_next", 6,     listTop, math.max(4, w - 10), padMusFolderLabel(mus.folderFilter), colors.cyan, colors.black)
+            listTop = 5
+        end
+        local listRows = math.max(3, h - listTop - 3)
+        local totalPages = math.max(1, math.ceil(math.max(1, #vis) / listRows))
         if mus.page > totalPages then mus.page = totalPages end
         if mus.page < 1 then mus.page = 1 end
 
         fillRect(win, 2, listTop, w - 2, listRows, colors.gray)
-        if #mus.songs == 0 then
-            drawText(win, 3, listTop + 1, tr("No songs synced yet", "尚未同步到歌单"), colors.brown, colors.gray, w - 4)
+        if #vis == 0 then
+            drawText(win, 3, listTop + 1, tr("No songs in folder", "当前目录暂无歌曲"), colors.brown, colors.gray, w - 4)
         else
             local sIdx = (mus.page - 1) * listRows + 1
-            local eIdx = math.min(#mus.songs, sIdx + listRows - 1)
-            for i = sIdx, eIdx do
-                local rowY = listTop + (i - sIdx)
+            local eIdx = math.min(#vis, sIdx + listRows - 1)
+            for vi = sIdx, eIdx do
+                local i = vis[vi]
+                local rowY = listTop + (vi - sIdx)
                 local isSel = (i == mus.selectedIdx)
                 local isPlay = (mus.playing and i == mus.playingIdx)
                 local rowBg = isSel and colors.blue or colors.gray
@@ -1899,7 +2007,25 @@ local GEM_QUIPS_CN = {
     "紫瞳是 DeepMind，金瞳是 Brain，合起来就是双子哦～",
     "再戳我头上的四角星，我可要把你的齿轮藏起来咯。",
     "其实我一直蹲在莫奈 OS 里面帮你数铁锭呢。",
-    "仓库太乱的话直接点理仓，强迫症看了会很舒服。"
+    "仓库太乱的话直接点理仓，强迫症看了会很舒服。",
+    "20Hz 怎么了？并发盘点一开照样丝滑得像 120 帧！",
+    "产线歇着时我已经把转速归零了，安静又省应力。",
+    "2 号仓库机有专属进出箱啦，翻仓再也不卡主屏。",
+    "放心，15 耐久的砂纸也能继续帮你磨玫瑰石英。",
+    "外面吵吵闹闹的随它去，把自己的厂房调顺最实在。",
+    "肝完这波记得放首喜欢的收尾曲去睡，别老熬夜哦。",
+    "戳我一下合成成功率 +10%（其实是心理安慰啦）。",
+    "再戳我就偷偷把转速控制器反转成 -256 RPM 咯～",
+    "5x5 动力合成 25 个格子现在一瞬间并发塞满，超解压。",
+    "缺料的时候别慌，点一下“▶去造”就能顺藤摸瓜补齐。",
+    "黄铜黑配机械动力，工业审美这块咱就没输过。",
+    "刚才帮你在后台扫了一圈流体罐，岩浆和牛奶都安好。",
+    "有时候什么都不干，光站着听齿轮咔哒响也很治愈呢。",
+    "购物车塞满再一键开工，看着进度条狂飙最舒服了。",
+    "有线网线一接，主副机汉化自动共享，省心吧？",
+    "要不要顺手在音乐盒点首歌？干活哪能没有 BGM～",
+    "如果哪天觉得太累了，关掉产线去吹吹风也挺好的。",
+    "随时待命！不管造电子管还是修大屏，叫我就行。"
 }
 local GEM_QUIPS_EN = {
     "Watching your factory closely. Keep an eye on SU!",
@@ -1907,7 +2033,25 @@ local GEM_QUIPS_EN = {
     "Purple for DeepMind, gold for Brain -- true Gemini~",
     "Keep poking my star hairpin and I'll hide your cogs!",
     "Quietly counting your iron ingots inside Pixel OS.",
-    "Vaults getting messy? Tap Defrag and I'll tidy up."
+    "Vaults getting messy? Tap Defrag and I'll tidy up.",
+    "20 TPS? Parallel scans still make it feel like 120Hz!",
+    "Idle-Zero keeps the whole hall quiet at 0 RPM.",
+    "Vault PC #2 has its own I/O chest now -- zero lag!",
+    "Relax, 15-durability sandpaper still polishes quartz.",
+    "Ignore the noise outside; building for joy beats all.",
+    "Put on your favorite outro track and get some sleep!",
+    "Poke me for +10% crafting luck (placebo included).",
+    "Poke again and I'll flip your speed to -256 RPM~",
+    "All 25 slots of the 5x5 crafter fill in one burst!",
+    "Missing an item? One tap jumps straight to its craft.",
+    "Brass Dark + Create brass: peak industrial aesthetic.",
+    "Checked your fluid tanks -- lava and milk look good.",
+    "Honestly, just listening to cogs click is pure peace.",
+    "Load up the cart and watch the whole line wake up!",
+    "Host shares the whole dictionary over wired cable~",
+    "Want a track from the jukebox while we build?",
+    "Whenever you're tired, idle the line and take a break.",
+    "Always on standby -- from tubes to vaults, I'm here."
 }
 
 local function drawGeminiSprite(win, x, y, spr)
@@ -2354,6 +2498,15 @@ local function handleButton(id)
     elseif id == "m_toggle" then
         if not mus.playing then sendMusicCmd("play_idx", mus.selectedIdx)
         else sendMusicCmd("toggle") end
+    elseif id == "m_fld_prev" or id == "m_fld_next" then
+        local flds = mus.folders or { "ALL" }
+        if #flds > 1 then
+            local cur = 1
+            for i, f in ipairs(flds) do if f == mus.folderFilter then cur = i break end end
+            local nxt = (id == "m_fld_prev") and (((cur - 2) % #flds) + 1) or ((cur % #flds) + 1)
+            mus.folderFilter = flds[nxt]
+            mus.page = 1
+        end
     elseif id == "m_prev_p" then mus.page = math.max(1, mus.page - 1)
     elseif id == "m_next_p" then mus.page = mus.page + 1
     elseif id:sub(1, 7) == "m_song_" then
@@ -2441,7 +2594,21 @@ local function handleModemPacket(ch, msg)
         if localSpeaker and osState.mus.localAudio and dfpwm then
             if msg.reset or not rxDecoder then rxDecoder = dfpwm.make_decoder() end
             local pcm = rxDecoder(msg.data)
-            pcall(localSpeaker.playAudio, pcm, osState.mus.volume)
+            local vol = osState.mus.volume or 1.5
+            if vol > 3.0 then
+                local gain = 1.0 + ((vol - 3.0) / 3.0) * 2.0
+                local out = {}
+                local floor = math.floor
+                for i = 1, #pcm do
+                    local v = pcm[i] * gain
+                    if v > 96 then v = 96 + (v - 96) / (1 + (v - 96) / 48)
+                    elseif v < -96 then v = -96 + (v + 96) / (1 - (v + 96) / 48) end
+                    if v > 127 then v = 127 elseif v < -128 then v = -128 end
+                    out[i] = floor(v + 0.5)
+                end
+                pcm = out
+            end
+            pcall(localSpeaker.playAudio, pcm, math.min(3.0, vol))
         end
         return false
     elseif ch == CONFIG.MUSIC_CHANNEL and msg.kind == "state" then
@@ -2454,9 +2621,12 @@ local function handleModemPacket(ch, msg)
         mus.modeIdx    = msg.modeIdx or mus.modeIdx
         mus.status     = msg.status or mus.status
         mus.nowTitle   = msg.nowTitle or "-"
+        if msg.totalBytes ~= nil then mus.totalBytes = msg.totalBytes end
+        if msg.posBytes ~= nil and not mus.draggingSeek then mus.posBytes = msg.posBytes end
         if msg.songs then
             mus.songs = msg.songs
             if mus.selectedIdx > #mus.songs then mus.selectedIdx = 1 end
+            rebuildPadMusFolders()
         end
         return true
     end
@@ -2635,10 +2805,61 @@ while osState.running do
     elseif ev == "mouse_click" then
         for _, b in ipairs(osState.buttons) do
             if p2 >= b.x1 and p2 <= b.x2 and p3 >= b.y1 and p3 <= b.y2 then
-                handleButton(b.id)
-                drawUI()
+                local mus = osState.mus
+                if b.id == "m_seek_bar" then
+                    if mus.playing and (mus.totalBytes or 0) > 0 and b.x2 > b.x1 then
+                        mus.draggingSeek = true
+                        mus.dragBar = { x1 = b.x1, x2 = b.x2 }
+                        mus.dragRatio = math.max(0, math.min(1, (p2 - b.x1) / (b.x2 - b.x1)))
+                        drawUI()
+                    end
+                elseif b.id == "m_vol_bar" and b.x2 > b.x1 then
+                    mus.draggingVol = true
+                    mus.dragVolBar = { x1 = b.x1, x2 = b.x2, winMin = b.winMin or 0 }
+                    local r = math.max(0, math.min(1, (p2 - b.x1) / (b.x2 - b.x1)))
+                    local pct = math.max(3, math.min(200, (b.winMin or 0) + r * 100))
+                    local v = math.max(0.1, math.min(6.0, math.floor((pct / 100 * 3.0) * 10 + 0.5) / 10))
+                    mus.volume = v
+                    sendMusicCmd("vol_set", v)
+                    drawUI()
+                else
+                    handleButton(b.id)
+                    drawUI()
+                end
                 break
             end
+        end
+
+    elseif ev == "mouse_drag" then
+        local mus = osState.mus
+        if mus.draggingSeek and mus.dragBar and mus.dragBar.x2 > mus.dragBar.x1 then
+            mus.dragRatio = math.max(0, math.min(1, (p2 - mus.dragBar.x1) / (mus.dragBar.x2 - mus.dragBar.x1)))
+            drawUI()
+        elseif mus.draggingVol and mus.dragVolBar and mus.dragVolBar.x2 > mus.dragVolBar.x1 then
+            local b = mus.dragVolBar
+            local r = math.max(0, math.min(1, (p2 - b.x1) / (b.x2 - b.x1)))
+            local pct = math.max(3, math.min(200, (b.winMin or 0) + r * 100))
+            local v = math.max(0.1, math.min(6.0, math.floor((pct / 100 * 3.0) * 10 + 0.5) / 10))
+            mus.volume = v
+            sendMusicCmd("vol_set", v)
+            drawUI()
+        end
+
+    elseif ev == "mouse_up" then
+        local mus = osState.mus
+        if mus.draggingSeek then
+            local r = math.max(0, math.min(1, mus.dragRatio or 0))
+            mus.draggingSeek = false
+            mus.dragBar = nil
+            if mus.playing and (mus.totalBytes or 0) > 0 then
+                mus.posBytes = math.floor(r * mus.totalBytes)
+                sendMusicCmd("seek", r)
+            end
+            drawUI()
+        end
+        if mus.draggingVol then
+            mus.draggingVol = false
+            mus.dragVolBar = nil
         end
 
     elseif ev == "mouse_scroll" then
