@@ -40,6 +40,10 @@ return {
     INPUT_CHEST    = "",          -- Optional auto-intake dump chest/barrel; "" = disabled
     INTAKE_INTERVAL = 2,          -- Auto-intake polling interval in seconds / 入库箱轮询间隔（秒）
 
+    -- [Create 6.0 Express Delivery Addresses / 机械动力 6.0 速递收货地址（蛙港/邮箱名称）]
+    -- 填写你的货物蛙港 / 邮箱地址，修改后在屏幕点【刷新】即可热重载生效，更新代码不会被覆盖
+    EXPRESS_ADDRESSES = { "工地", "宿舍", "停机坪", "仓库" },
+
     -- [Core Depot Workstations / 台面核心工位]
     DEPOT_DEPLOYER = "",          -- Depot directly under the Mechanical Deployer (e.g. "create:depot_1")
     DEPLOYER       = "",          -- Mechanical Deployer itself (e.g. "create:deployer_0")
