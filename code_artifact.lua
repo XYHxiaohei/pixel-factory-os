@@ -1163,6 +1163,9 @@ local uiState = {
     secCapView    = "storage", -- 副屏独立容量子视图
     idleZeroEnabled     = false,
     speedWorkRpm        = {},
+    screensaver         = false,
+    lastUserAct         = os.clock(),
+    saverIdleSec        = 180, -- 待机 3 分钟自动进入极简工业铭牌屏保（菜单页按 S 可立即预览）
     idleZeroPausedUntil = 0,
     rsStates      = {},
     kinetic       = { hasAny = false, maxPct = 0, over = false, totalStress = 0, totalCap = 0, mainRpm = nil, stressList = {}, speedList = {} },
@@ -5594,6 +5597,89 @@ function FN.renderBom(win, w, h, btns)
     drawButton(win, btns, "start", 3 + half, actY, w - half - 3, ico(">", "▶") .. " " .. tr("START CRAFT", "直接开工"), colors.lime, colors.black)
 end
 
+local SAVER_DIGITS = {
+    ["0"] = { "###", "# #", "# #", "# #", "###" },
+    ["1"] = { "  #", "  #", "  #", "  #", "  #" },
+    ["2"] = { "###", "  #", "###", "#  ", "###" },
+    ["3"] = { "###", "  #", "###", "  #", "###" },
+    ["4"] = { "# #", "# #", "###", "  #", "  #" },
+    ["5"] = { "###", "#  ", "###", "  #", "###" },
+    ["6"] = { "###", "#  ", "###", "# #", "###" },
+    ["7"] = { "###", "  #", "  #", "  #", "  #" },
+    ["8"] = { "###", "# #", "###", "# #", "###" },
+    ["9"] = { "###", "# #", "###", "  #", "###" },
+    [":"] = { "   ", " # ", "   ", " # ", "   " },
+}
+
+function FN.renderScreensaver(win, w, h, btns)
+    win.setBackgroundColor(colors.black)
+    win.setTextColor(colors.white)
+    win.clear()
+
+    local boxW = math.min(w - 4, math.max(26, math.floor(w * 0.72)))
+    local bx = math.floor((w - boxW) / 2) + 1
+    local midY = math.floor(h / 2)
+    local topY = math.max(2, midY - 5)
+    local botY = math.min(h - 1, midY + 5)
+
+    -- 极简黄铜细线上下边框 + 角落铆钉点
+    local rule = string.rep("\140", math.max(4, boxW - 2))
+    drawText(win, bx + 1, topY, rule, colors.lightGray, colors.black)
+    drawText(win, bx + 1, botY, rule, colors.lightGray, colors.black)
+    drawText(win, bx,            topY, "\7", colors.yellow, colors.black)
+    drawText(win, bx + boxW - 1, topY, "\7", colors.yellow, colors.black)
+    drawText(win, bx,            botY, "\7", colors.yellow, colors.black)
+    drawText(win, bx + boxW - 1, botY, "\7", colors.yellow, colors.black)
+
+    -- 顶部极简工业铭牌抬头
+    local hdr = CONFIG.ENABLE_CN_UI and "莫奈加工中心  //  待机铭牌" or "PIXEL FACTORY OS  //  STANDBY"
+    drawText(win, bx + math.floor(math.max(0, boxW - utf8Width(hdr)) / 2), topY + 1, hdr, colors.brown, colors.black, boxW)
+
+    -- 中央大号 3x5 像素块实时时间 (MC 世界时间 HH:MM)
+    local rawTime = textutils.formatTime(os.time(), true)
+    local hhmm = rawTime:match("^(%d+:%d+)") or "00:00"
+    if #hhmm == 4 then hhmm = "0" .. hhmm end
+    local clockW = #hhmm * 4 - 1
+    if boxW >= clockW + 2 and (botY - topY) >= 8 then
+        local cx = bx + math.floor((boxW - clockW) / 2)
+        local cy = midY - 2
+        for i = 1, #hhmm do
+            local ch = hhmm:sub(i, i)
+            local pat = SAVER_DIGITS[ch] or SAVER_DIGITS[":"]
+            local gx = cx + (i - 1) * 4
+            local col = (ch == ":") and colors.cyan or colors.yellow
+            for row = 1, 5 do
+                local line = pat[row]
+                for colIdx = 1, 3 do
+                    if line:sub(colIdx, colIdx) == "#" then
+                        fillRect(win, gx + colIdx - 1, cy + row - 1, 1, 1, col)
+                    end
+                end
+            end
+        end
+    else
+        drawText(win, bx + math.floor(math.max(0, boxW - #hhmm) / 2), midY, hhmm, colors.yellow, colors.black)
+    end
+
+    -- 下方极简遥测一行摘要（应力 / 转速 / 仓容）
+    local kin = uiState.kinetic or {}
+    local suPct = kin.maxPct or 0
+    local rpm = 0
+    if kin.speedList and kin.speedList[1] then rpm = kin.speedList[1].rpm or 0 end
+    local vPct = (uiState.vaultTotal > 0) and math.floor(uiState.vaultUsed / uiState.vaultTotal * 100 + 0.5) or 0
+    local tele = string.format("SU:%d%%   %d RPM   VAULT:%d%%", suPct, rpm, vPct)
+    local teleY = math.min(botY - 2, midY + 4)
+    if teleY > topY + 1 then
+        drawText(win, bx + math.floor(math.max(0, boxW - #tele) / 2), teleY, tele, colors.lime, colors.black, boxW)
+    end
+
+    -- 底部签名铭文
+    local motto = "This world is way too gentle."
+    if botY - 1 > teleY then
+        drawText(win, bx + math.floor(math.max(0, boxW - #motto) / 2), botY - 1, motto, colors.lightGray, colors.black, boxW)
+    end
+end
+
 function FN.drawUI(forceBroadcast, forceAll)
     local now = os.clock()
     if uiState.mode == "run" and not forceAll then
@@ -5608,7 +5694,12 @@ function FN.drawUI(forceBroadcast, forceAll)
     end
 
     local fn = FN.renderMenu
-    if uiState.mode == "cart" then
+    if uiState.mode == "run" then
+        uiState.screensaver = false
+        fn = FN.renderRun
+    elseif uiState.screensaver then
+        fn = FN.renderScreensaver
+    elseif uiState.mode == "cart" then
         fn = FN.renderCart
     elseif uiState.mode == "auto" then
         fn = FN.renderAuto
@@ -5618,8 +5709,6 @@ function FN.drawUI(forceBroadcast, forceAll)
         fn = FN.renderHistory
     elseif uiState.mode == "bom" then
         fn = FN.renderBom
-    elseif uiState.mode == "run" then
-        fn = FN.renderRun
     end
     renderTo("term", term, fn)
     if monitor then
@@ -8360,7 +8449,15 @@ while true do
             FN.refreshVaultIndex()
             FN.sleepSpeedControllers(false)
             FN.refreshKineticTelemetry()
-            if (uiState.mode == "vault" and uiState.vaultSubTab == "fluids") or (vaultMonitor and uiState.secVaultSubTab == "fluids") then
+            if uiState.mode == "menu" and not uiState.menuSearching and not uiState.screensaver then
+                if (os.clock() - (uiState.lastUserAct or 0)) >= (uiState.saverIdleSec or 180) then
+                    uiState.screensaver = true
+                    FN.drawUI(false)
+                end
+            end
+            if uiState.screensaver then
+                FN.drawUI(false)
+            elseif (uiState.mode == "vault" and uiState.vaultSubTab == "fluids") or (vaultMonitor and uiState.secVaultSubTab == "fluids") then
                 FN.refreshFluidTelemetry()
                 FN.drawUI(false)
             elseif uiState.mode == "auto" or (uiState.kinetic and uiState.kinetic.hasAny) then
@@ -8372,6 +8469,11 @@ while true do
         end
         autoTimer = os.startTimer(CONFIG.AUTO_CHECK_INTERVAL or 5)
     elseif ev == "monitor_touch" or ev == "mouse_click" then
+        uiState.lastUserAct = os.clock()
+        if uiState.screensaver and not (ev == "monitor_touch" and vaultMonitorName and p1 == vaultMonitorName) then
+            uiState.screensaver = false
+            FN.drawUI(false)
+        else
         local btns, grp = nil, "term"
         if ev == "monitor_touch" then
             -- 严格匹配已绑定的主屏/副屏外设名：防止大屏同时紧贴电脑+接网线时，CC 同帧触发 "right" 和 "monitor_X" 两次事件导致连翻两页！
@@ -8408,7 +8510,13 @@ while true do
                 end
             end
         end
+        end
     elseif ev == "mouse_scroll" then
+        uiState.lastUserAct = os.clock()
+        if uiState.screensaver then
+            uiState.screensaver = false
+            FN.drawUI(false)
+        else
         if uiState.mode == "menu" then
             FN.moveSelection(p1)
             FN.drawUI()
@@ -8433,6 +8541,7 @@ while true do
                 uiState.fluidPage = math.max(1, uiState.fluidPage + p1)
             end
             FN.drawUI()
+        end
         end
     elseif ev == "monitor_resize" or ev == "term_resize" then
         buffers = {}
@@ -8496,7 +8605,14 @@ while true do
             FN.drawUI()
         end
     elseif ev == "key" then
-        if uiState.mode == "run" and role == "remote" and p1 == keys.q then
+        uiState.lastUserAct = os.clock()
+        if uiState.screensaver then
+            uiState.screensaver = false
+            FN.drawUI(false)
+        elseif uiState.mode == "menu" and not uiState.menuSearching and p1 == keys.s then
+            uiState.screensaver = true
+            FN.drawUI(false)
+        elseif uiState.mode == "run" and role == "remote" and p1 == keys.q then
             FN.handleButton("stop")
             FN.drawUI()
         elseif uiState.mode == "cart" then
