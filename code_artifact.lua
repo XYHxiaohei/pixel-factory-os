@@ -382,7 +382,148 @@ local RECIPES = {}
 local RECIPE_BY_OUTPUT = {}
 local RECIPE_BY_NAME = {}
 
+-- NeoForge 1.21.1 / Forge 常见物品与流体 #tag 自动兜底映射（兼容已导出的配方包）
+local TAG_FALLBACK_MAP = {
+    ["c:dusts/redstone"]        = "minecraft:redstone",
+    ["forge:dusts/redstone"]    = "minecraft:redstone",
+    ["c:dusts/glowstone"]       = "minecraft:glowstone_dust",
+    ["forge:dusts/glowstone"]   = "minecraft:glowstone_dust",
+    ["c:gems/quartz"]           = "minecraft:quartz",
+    ["forge:gems/quartz"]       = "minecraft:quartz",
+    ["c:gems/diamond"]          = "minecraft:diamond",
+    ["c:gems/emerald"]          = "minecraft:emerald",
+    ["c:gems/lapis"]            = "minecraft:lapis_lazuli",
+    ["c:gems/amethyst"]         = "minecraft:amethyst_shard",
+    ["c:ingots/iron"]           = "minecraft:iron_ingot",
+    ["forge:ingots/iron"]       = "minecraft:iron_ingot",
+    ["c:ingots/gold"]           = "minecraft:gold_ingot",
+    ["forge:ingots/gold"]       = "minecraft:gold_ingot",
+    ["c:ingots/copper"]         = "minecraft:copper_ingot",
+    ["forge:ingots/copper"]     = "minecraft:copper_ingot",
+    ["c:ingots/netherite"]      = "minecraft:netherite_ingot",
+    ["c:ingots/zinc"]           = "create:zinc_ingot",
+    ["forge:ingots/zinc"]       = "create:zinc_ingot",
+    ["c:ingots/brass"]          = "create:brass_ingot",
+    ["forge:ingots/brass"]      = "create:brass_ingot",
+    ["c:nuggets/iron"]          = "minecraft:iron_nugget",
+    ["c:nuggets/gold"]          = "minecraft:gold_nugget",
+    ["c:nuggets/copper"]        = "create:copper_nugget",
+    ["c:nuggets/zinc"]          = "create:zinc_nugget",
+    ["c:nuggets/brass"]         = "create:brass_nugget",
+    ["c:plates/iron"]           = "create:iron_sheet",
+    ["forge:plates/iron"]       = "create:iron_sheet",
+    ["c:plates/gold"]           = "create:golden_sheet",
+    ["forge:plates/gold"]       = "create:golden_sheet",
+    ["c:plates/copper"]         = "create:copper_sheet",
+    ["forge:plates/copper"]     = "create:copper_sheet",
+    ["c:plates/brass"]          = "create:brass_sheet",
+    ["forge:plates/brass"]      = "create:brass_sheet",
+    ["c:rods/wooden"]           = "minecraft:stick",
+    ["c:rods/blaze"]            = "minecraft:blaze_rod",
+    ["c:strings"]               = "minecraft:string",
+    ["c:feathers"]              = "minecraft:feather",
+    ["c:leathers"]              = "minecraft:leather",
+    ["c:slime_balls"]           = "minecraft:slime_ball",
+    ["c:slimeballs"]            = "minecraft:slime_ball",
+    ["c:ender_pearls"]          = "minecraft:ender_pearl",
+    ["c:gunpowders"]            = "minecraft:gunpowder",
+    ["c:bones"]                 = "minecraft:bone",
+    ["c:eggs"]                  = "minecraft:egg",
+    ["c:obsidians"]             = "minecraft:obsidian",
+    ["c:sands"]                 = "minecraft:sand",
+    ["c:sands/colorless"]       = "minecraft:sand",
+    ["c:sands/red"]             = "minecraft:red_sand",
+    ["c:sandstone"]             = "minecraft:sandstone",
+    ["c:raw_materials/iron"]    = "minecraft:raw_iron",
+    ["c:raw_materials/gold"]    = "minecraft:raw_gold",
+    ["c:raw_materials/copper"]  = "minecraft:raw_copper",
+    ["c:raw_materials/zinc"]    = "create:raw_zinc",
+    ["c:fences"]                = "minecraft:oak_fence",
+    ["c:fence_gates"]           = "minecraft:oak_fence_gate",
+    ["c:gravels"]               = "minecraft:gravel",
+    ["c:cobblestones"]          = "minecraft:cobblestone",
+    ["c:stones"]                = "minecraft:stone",
+    ["c:glass_blocks"]          = "minecraft:glass",
+    ["c:glass_blocks/colorless"]= "minecraft:glass",
+    ["c:glass_panes"]           = "minecraft:glass_pane",
+    ["c:chests"]                = "minecraft:chest",
+    ["c:chests/wooden"]         = "minecraft:chest",
+    ["c:barrels"]               = "minecraft:barrel",
+    ["c:barrels/wooden"]        = "minecraft:barrel",
+    ["c:stripped_logs"]         = "minecraft:stripped_oak_log",
+    ["c:stripped_woods"]        = "minecraft:stripped_oak_log",
+    ["minecraft:planks"]        = "minecraft:oak_planks",
+    ["minecraft:logs"]          = "minecraft:oak_log",
+    ["minecraft:wooden_slabs"]  = "minecraft:oak_slab",
+    ["minecraft:wool"]          = "minecraft:white_wool",
+    ["minecraft:coals"]         = "minecraft:coal",
+    ["minecraft:stone_crafting_materials"] = "minecraft:cobblestone",
+    ["c:storage_blocks/iron"]   = "minecraft:iron_block",
+    ["c:storage_blocks/gold"]   = "minecraft:gold_block",
+    ["c:storage_blocks/copper"] = "minecraft:copper_block",
+    ["c:storage_blocks/redstone"] = "minecraft:redstone_block",
+    ["c:storage_blocks/zinc"]   = "create:zinc_block",
+    ["c:storage_blocks/brass"]  = "create:brass_block",
+    ["c:water"]                 = "minecraft:water",
+    ["c:lava"]                  = "minecraft:lava",
+    ["c:milk"]                  = "minecraft:milk",
+}
+
+local function resolveTagId(id)
+    if type(id) ~= "string" then return id end
+    if id:sub(1, 1) == "#" then
+        local bare = id:sub(2)
+        if TAG_FALLBACK_MAP[bare] then return TAG_FALLBACK_MAP[bare] end
+        local dye = bare:match("^c:dyes/([%w_]+)$") or bare:match("^forge:dyes/([%w_]+)$")
+        if dye then return "minecraft:" .. dye .. "_dye" end
+        local ing = bare:match("^c:ingots/([%w_]+)$") or bare:match("^forge:ingots/([%w_]+)$")
+        if ing then return "minecraft:" .. ing .. "_ingot" end
+        local nug = bare:match("^c:nuggets/([%w_]+)$") or bare:match("^forge:nuggets/([%w_]+)$")
+        if nug then return "minecraft:" .. nug .. "_nugget" end
+        -- 子标签自动向上回退（如 c:sands/colorless -> c:sands，c:cobblestones/normal -> c:cobblestones）
+        local parent = bare:match("^([^/]+)/")
+        if parent and TAG_FALLBACK_MAP[parent] then return TAG_FALLBACK_MAP[parent] end
+    end
+    return id
+end
+
+local function normalizeRecipeTags(rec)
+    if rec.base then rec.base = resolveTagId(rec.base) end
+    if rec.held then rec.held = resolveTagId(rec.held) end
+    if type(rec.inputs) == "table" then
+        for _, inp in ipairs(rec.inputs) do
+            if type(inp) == "table" and inp[1] then inp[1] = resolveTagId(inp[1]) end
+        end
+    end
+    if type(rec.fluids) == "table" then
+        for _, fl in ipairs(rec.fluids) do
+            if type(fl) == "table" and fl[1] then fl[1] = resolveTagId(fl[1]) end
+        end
+    end
+    if type(rec.steps) == "table" then
+        for _, sp in ipairs(rec.steps) do
+            if sp.item then sp.item = resolveTagId(sp.item) end
+            if sp.fluid then sp.fluid = resolveTagId(sp.fluid) end
+        end
+    end
+    if type(rec.grid) == "table" then
+        for r = 1, #rec.grid do
+            local cell = rec.grid[r]
+            if type(cell) == "table" then
+                if cell.item then
+                    cell.item = resolveTagId(cell.item)
+                else
+                    for c = 1, #cell do
+                        if cell[c] then cell[c] = resolveTagId(cell[c]) end
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function addRecipe(rec)
+    normalizeRecipeTags(rec)
     rec.outCount = rec.outCount or 1
     local prev = RECIPE_BY_NAME[rec.name]
     if prev then
@@ -568,6 +709,7 @@ local SPEED_CONTROLLERS = {}
 local outputChest = { name = CONFIG.OUTPUT_CHEST, wrap = nil }
 local inputChest  = { name = CONFIG.INPUT_CHEST,  wrap = nil }
 local wirelessModem = nil
+local wiredModem = nil
 local monitor = nil
 local monitorName = nil
 local vaultMonitor = nil
@@ -583,18 +725,20 @@ function FN.scanNetwork()
     SPEEDOMETERS = {}
     SPEED_CONTROLLERS = {}
     wirelessModem = nil
+    wiredModem = nil
 
     for _, name in ipairs(peripheral.getNames()) do
         if peripheral.getType(name) == "modem" then
             local m = peripheral.wrap(name)
-            if m and m.isWireless and m.isWireless() then
-                wirelessModem = m
-                break
+            if m and m.open then
+                pcall(m.open, CONFIG.WIRELESS_CHANNEL)
+                if m.isWireless and m.isWireless() then
+                    if not wirelessModem then wirelessModem = m end
+                else
+                    if not wiredModem then wiredModem = m end
+                end
             end
         end
-    end
-    if wirelessModem then
-        pcall(wirelessModem.open, CONFIG.WIRELESS_CHANNEL)
     end
 
     if role == "remote" then
@@ -779,9 +923,34 @@ end
 FN.scanNetwork()
 
 function FN.sendWireless(payload)
-    if not wirelessModem then return end
     payload.ch = CONFIG.WIRELESS_CHANNEL
-    pcall(wirelessModem.transmit, CONFIG.WIRELESS_CHANNEL, CONFIG.WIRELESS_CHANNEL, payload)
+    if wirelessModem then
+        pcall(wirelessModem.transmit, CONFIG.WIRELESS_CHANNEL, CONFIG.WIRELESS_CHANNEL, payload)
+    end
+    if wiredModem then
+        pcall(wiredModem.transmit, CONFIG.WIRELESS_CHANNEL, CONFIG.WIRELESS_CHANNEL, payload)
+    end
+end
+
+function FN.sendDictSync()
+    FN.sendWireless({
+        kind     = "factory_dict_sync",
+        part     = "meta",
+        enableCn = CONFIG.ENABLE_CN_UI == true,
+        cnWidth  = CONFIG.CN_CHAR_WIDTH or 2,
+        fluids   = FLUID_CN,
+        mods     = MOD_CN,
+    })
+    local chunk, cnt = {}, 0
+    for k, v in pairs(ITEM_CN) do
+        chunk[k] = v
+        cnt = cnt + 1
+        if cnt >= 400 then
+            FN.sendWireless({ kind = "factory_dict_sync", part = "items", entries = chunk, done = false })
+            chunk, cnt = {}, 0
+        end
+    end
+    FN.sendWireless({ kind = "factory_dict_sync", part = "items", entries = chunk, done = true })
 end
 
 function FN.isStationReady(kind)
@@ -1548,10 +1717,21 @@ local function getCnName(engName)
     return CN_NAMES[engName] or engName or "-"
 end
 
+local RUN_DRAW_INTERVAL = 0.22
+local VAULT_RUN_HEARTBEAT = 2.0
+local lastRunDrawAt = 0
+local lastVaultDrawAt = 0
+local runDrawPending = false
+
+function FN.markVaultDirty()
+    uiState.vaultDirty = true
+end
+
 function FN.setToast(msg, dur, level)
     uiState.toast = msg or ""
     uiState.toastUntil = os.clock() + (dur or 2.5)
     uiState.toastLevel = level or "ok"
+    uiState.vaultDirty = true
     feedbackTimer = os.startTimer((dur or 2.5) + 0.15)
 end
 
@@ -1559,6 +1739,8 @@ function FN.redrawVaultImmediate()
     if not renderTo or not renderVault then return end
     if vaultMonitor then
         renderTo("vaultMon", vaultMonitor, renderVault, true)
+        uiState.vaultDirty = false
+        lastVaultDrawAt = os.clock()
     end
     if uiState.mode == "vault" then
         renderTo("term", term, renderVault)
@@ -1709,6 +1891,21 @@ function FN.storageDisplayLabel(rawName, idx)
     return shortName(rawName)
 end
 
+local unpackFn = table.unpack or unpack
+
+function FN.parallelRun(tasks)
+    if not tasks or #tasks == 0 then return end
+    if #tasks == 1 then
+        tasks[1]()
+        return
+    end
+    if parallel and parallel.waitForAll then
+        parallel.waitForAll(unpackFn(tasks))
+    else
+        for _, fn in ipairs(tasks) do fn() end
+    end
+end
+
 function FN.refreshVaultIndex()
     if role ~= "host" then return end
     local map = {}
@@ -1717,16 +1914,26 @@ function FN.refreshVaultIndex()
     local partialByKey = {}
     local stats = {}
     local used, total = 0, 0
+    local sizes = {}
+    local lists = {}
+    local tasks = {}
     for idx, st in ipairs(STORAGES) do
-        local stTotal = 0
+        table.insert(tasks, function()
+            local okS, sz = pcall(st.wrap.size)
+            if okS and type(sz) == "number" then sizes[idx] = sz end
+        end)
+        table.insert(tasks, function()
+            local okL, list = pcall(st.wrap.list)
+            if okL and list then lists[idx] = list end
+        end)
+    end
+    FN.parallelRun(tasks)
+    for idx, st in ipairs(STORAGES) do
+        local stTotal = sizes[idx] or 0
         local stUsed = 0
-        local okS, sz = pcall(st.wrap.size)
-        if okS and type(sz) == "number" then
-            stTotal = sz
-            total = total + sz
-        end
-        local okL, list = pcall(st.wrap.list)
-        if okL and list then
+        total = total + stTotal
+        local list = lists[idx]
+        if list then
             for _, item in pairs(list) do
                 stUsed = stUsed + 1
                 used = used + 1
@@ -1748,6 +1955,8 @@ function FN.refreshVaultIndex()
             pct   = pct
         })
     end
+    if FN.seedItemSnap then FN.seedItemSnap(map) end
+    uiState.vaultDirty = true
     local frags = 0
     for _, c in pairs(partialByKey) do
         if c >= 2 then frags = frags + (c - 1) end
@@ -1880,9 +2089,18 @@ end
 function FN.refreshFluidTelemetry()
     if role ~= "host" then return end
     local fMap = {}
-    for _, tk in ipairs(TANKS) do
-        local ok, tList = pcall(tk.wrap.tanks)
-        if ok and tList then
+    local tLists = {}
+    local tasks = {}
+    for idx, tk in ipairs(TANKS) do
+        table.insert(tasks, function()
+            local ok, tList = pcall(tk.wrap.tanks)
+            if ok and tList then tLists[idx] = tList end
+        end)
+    end
+    FN.parallelRun(tasks)
+    for idx = 1, #TANKS do
+        local tList = tLists[idx]
+        if tList then
             for _, t in pairs(tList) do
                 local cap = t.capacity or 8000
                 local amt = t.amount or 0
@@ -1896,6 +2114,8 @@ function FN.refreshFluidTelemetry()
             end
         end
     end
+    if FN.seedFluidSnap then FN.seedFluidSnap(fMap) end
+    uiState.vaultDirty = true
     local arr = {}
     for _, f in pairs(fMap) do
         f.pct = (f.capacity > 0) and math.min(100, math.floor((f.amount / f.capacity) * 100 + 0.5)) or 0
@@ -3552,9 +3772,17 @@ function FN.renderMenu(win, w, h, btns)
             end
 
             if not isRemote then
+                uiState.jumpIngs = {}
+                uiState.jumpMiss = nil
                 if selRec.kind == "sequence" then
                     if curY <= ingMaxY then
-                        drawText(win, rightX + 1, curY, tr("Base: ", "底板:") .. FN.itemDisplayName(selRec.base), colors.white, colors.gray, rightW - 2)
+                        local hasBaseRec = (selRec.base and RECIPE_BY_OUTPUT[selRec.base] ~= nil)
+                        drawText(win, rightX + 1, curY, tr("Base: ", "底板:") .. FN.itemDisplayName(selRec.base), colors.white, colors.gray, rightW - (hasBaseRec and 4 or 2))
+                        if hasBaseRec then
+                            drawText(win, rightX + rightW - 2, curY, ico(">", "▶"), colors.cyan, colors.gray)
+                            table.insert(uiState.jumpIngs, { id = selRec.base, qty = nil, isFluid = false })
+                            table.insert(btns, { id = "jump_ing_" .. #uiState.jumpIngs, x1 = rightX + 1, y1 = curY, x2 = rightX + rightW - 2, y2 = curY })
+                        end
                         curY = curY + 1
                     end
                     if curY <= ingMaxY then
@@ -3565,7 +3793,13 @@ function FN.renderMenu(win, w, h, btns)
                     if selRec.inputs then
                         for _, inp in ipairs(selRec.inputs) do
                             if curY > ingMaxY then break end
-                            drawText(win, rightX + 1, curY, string.format("%dx %s", inp[2], FN.itemDisplayName(inp[1])), colors.white, colors.gray, rightW - 2)
+                            local hasSubRec = (RECIPE_BY_OUTPUT[inp[1]] ~= nil)
+                            drawText(win, rightX + 1, curY, string.format("%dx %s", inp[2], FN.itemDisplayName(inp[1])), colors.white, colors.gray, rightW - (hasSubRec and 4 or 2))
+                            if hasSubRec then
+                                drawText(win, rightX + rightW - 2, curY, ico(">", "▶"), colors.cyan, colors.gray)
+                                table.insert(uiState.jumpIngs, { id = inp[1], qty = nil, isFluid = false })
+                                table.insert(btns, { id = "jump_ing_" .. #uiState.jumpIngs, x1 = rightX + 1, y1 = curY, x2 = rightX + rightW - 2, y2 = curY })
+                            end
                             curY = curY + 1
                         end
                     end
@@ -3609,9 +3843,28 @@ function FN.renderMenu(win, w, h, btns)
                         drawText(win, rightX + 1, line1Y,
                             string.format("%s %s x%d/%d", ico("!", "✕"), tr("Short · Max", "缺料·最多可产"), diag.maxItems, diag.wantItems),
                             col1, colors.gray, rightW - 2)
+                        local jumpTag, jumpCol = "", colors.cyan
+                        if diag.missFirstId then
+                            uiState.jumpMiss = { id = diag.missFirstId, qty = diag.missFirstQty, isFluid = diag.missIsFluid }
+                            if diag.missIsFluid then
+                                jumpTag = ico(">", "▶") .. tr("FLD", "流体")
+                                jumpCol = colors.cyan
+                            elseif RECIPE_BY_OUTPUT[diag.missFirstId] then
+                                jumpTag = ico(">", "▶") .. tr("GO", "去造")
+                                jumpCol = colors.lime
+                            else
+                                jumpTag = ico(">", "▶") .. tr("VLT", "查仓")
+                                jumpCol = colors.yellow
+                            end
+                        end
+                        local tagW = (jumpTag ~= "") and (utf8Width(jumpTag) + 1) or 0
                         drawText(win, rightX + 1, line2Y,
                             tr("Miss:", "缺:") .. (diag.missText ~= "" and diag.missText or "?"),
-                            colors.pink, colors.gray, rightW - 2)
+                            colors.pink, colors.gray, math.max(6, rightW - 2 - tagW))
+                        if jumpTag ~= "" then
+                            drawText(win, rightX + rightW - utf8Width(jumpTag) - 1, line2Y, jumpTag, jumpCol, colors.gray)
+                            table.insert(btns, { id = "jump_miss", x1 = rightX + 1, y1 = line2Y, x2 = rightX + rightW - 2, y2 = line2Y })
+                        end
                     end
                 elseif missing and curY <= maxY then
                     drawText(win, rightX + 1, maxY, tr("Need: ", "缺工位:") .. missing, colors.pink, colors.gray, rightW - 2)
@@ -5341,7 +5594,19 @@ function FN.renderBom(win, w, h, btns)
     drawButton(win, btns, "start", 3 + half, actY, w - half - 3, ico(">", "▶") .. " " .. tr("START CRAFT", "直接开工"), colors.lime, colors.black)
 end
 
-function FN.drawUI(forceBroadcast)
+function FN.drawUI(forceBroadcast, forceAll)
+    local now = os.clock()
+    if uiState.mode == "run" and not forceAll then
+        if (now - lastRunDrawAt) < RUN_DRAW_INTERVAL then
+            runDrawPending = true
+            return
+        end
+    end
+    runDrawPending = false
+    if uiState.mode == "run" then
+        lastRunDrawAt = now
+    end
+
     local fn = FN.renderMenu
     if uiState.mode == "cart" then
         fn = FN.renderCart
@@ -5361,7 +5626,12 @@ function FN.drawUI(forceBroadcast)
         renderTo("monitor", monitor, fn)
     end
     if vaultMonitor then
-        renderTo("vaultMon", vaultMonitor, renderVault, true)
+        local needVault = forceAll or (uiState.mode ~= "run") or uiState.vaultDirty or ((now - lastVaultDrawAt) >= VAULT_RUN_HEARTBEAT)
+        if needVault then
+            renderTo("vaultMon", vaultMonitor, renderVault, true)
+            uiState.vaultDirty = false
+            lastVaultDrawAt = now
+        end
     end
     FN.updateFlapDisplay()
     if role == "host" then
@@ -5369,10 +5639,20 @@ function FN.drawUI(forceBroadcast)
     end
 end
 
-function FN.setStatus(msg)
+function FN.flushPendingRunDraw()
+    if uiState.mode == "run" and runDrawPending and (os.clock() - lastRunDrawAt) >= RUN_DRAW_INTERVAL then
+        FN.drawUI(false, false)
+    end
+end
+
+function FN.setStatus(msg, forceNow)
     uiState.status = msg
     FN.pushLog(msg)
-    FN.drawUI(true)
+    if uiState.mode == "run" then
+        FN.drawUI(forceNow and true or false, forceNow and true or false)
+    else
+        FN.drawUI(true, true)
+    end
 end
 
 -- 触发立即取消生产
@@ -5380,12 +5660,12 @@ function FN.requestStop()
     if uiState.mode ~= "run" then return end
     if not uiState.stopRequested then
         uiState.stopRequested = true
-        FN.setStatus("Cancelling & evacuating...")
+        FN.setStatus("Cancelling & evacuating...", true)
     end
 end
 
 -- 运行期事件处理核心（供 smartSleep 与 pollRunEvents 共用）
-function FN.handleRunEvent(ev, p1, p2, p3, p4)
+function FN.handleRunEvent(ev, p1, p2, p3, p4, fromVaultBg)
     if ev == "timer" and p1 == feedbackTimer then
         feedbackTimer = nil
         FN.redrawVaultImmediate()
@@ -5397,8 +5677,9 @@ function FN.handleRunEvent(ev, p1, p2, p3, p4)
         return false
     elseif ev == "monitor_resize" or ev == "term_resize" then
         buffers = {}
+        uiState.vaultDirty = true
         FN.applyAllPalettes()
-        FN.drawUI()
+        FN.drawUI(false, true)
         return false
     elseif ev == "modem_message" and p2 == CONFIG.WIRELESS_CHANNEL and type(p4) == "table" then
         local msg = p4
@@ -5425,6 +5706,19 @@ function FN.handleRunEvent(ev, p1, p2, p3, p4)
                 local ks = FN.getAllKits()
                 if ks[msg.kitIdx] then FN.queueMissingKitItems(ks[msg.kitIdx]) end
                 FN.broadcastState(true, true)
+            elseif msg.action == "dict_req" then
+                FN.sendDictSync()
+            elseif msg.action == "stock_dirty" then
+                if FN.invalidateStockSnap then FN.invalidateStockSnap() end
+                uiState.stockCache.idx = -1
+                uiState.vaultDirty = true
+            elseif msg.action == "add_cart_by_item" and msg.itemId then
+                local rIdx = FN.findRecipeIdxByOutput(msg.itemId)
+                if rIdx then
+                    local _, txt = FN.addToCart(rIdx, msg.qty or 1)
+                    FN.setToast("Vault: " .. tostring(txt), 2.5)
+                    FN.broadcastState(true, true)
+                end
             end
         end
         return false
@@ -5435,6 +5729,7 @@ function FN.handleRunEvent(ev, p1, p2, p3, p4)
         elseif ev == "monitor_touch" or ev == "mouse_click" then
             local tx, ty = p2, p3
             if ev == "monitor_touch" and vaultMonitorName and p1 == vaultMonitorName then
+                if uiState.vaultBgActive and not fromVaultBg then return false end
                 for _, b in ipairs(uiState.vaultMonButtons) do
                     if tx >= b.x1 and tx <= b.x2 and ty >= b.y1 and ty <= b.y2 then
                         if b.id == "v_tab_str" then uiState.secVaultSubTab = "storage" FN.refreshVaultIndex()
@@ -5556,6 +5851,8 @@ function FN.handleRunEvent(ev, p1, p2, p3, p4)
                             end
                         end
                         renderTo("vaultMon", vaultMonitor, renderVault, true)
+                        uiState.vaultDirty = false
+                        lastVaultDrawAt = os.clock()
                         break
                     end
                 end
@@ -5585,6 +5882,7 @@ function FN.pollRunEvents()
         end
         FN.handleRunEvent(ev, p1, p2, p3, p4)
     end
+    FN.flushPendingRunDraw()
     return uiState.stopRequested
 end
 
@@ -5597,6 +5895,7 @@ function FN.smartSleep(sec, ignoreStop)
     while true do
         local ev, p1, p2, p3, p4 = os.pullEvent()
         if ev == "timer" and p1 == timerId then
+            FN.flushPendingRunDraw()
             return
         end
         local stoppedNow = FN.handleRunEvent(ev, p1, p2, p3, p4)
@@ -5606,37 +5905,156 @@ function FN.smartSleep(sec, ignoreStop)
     end
 end
 
+-- 生产期副屏独立触摸协程：主协程忙于外设 IO 时，副屏触摸依然可实时响应
+function FN.runWithVaultTouch(workFn)
+    if not vaultMonitorName or not vaultMonitor or not (parallel and parallel.waitForAny) or uiState.vaultBgActive then
+        workFn()
+        return
+    end
+    uiState.vaultBgActive = true
+    local lastTx, lastTy, lastT = -1, -1, 0
+    local ok, err = pcall(function()
+        parallel.waitForAny(workFn, function()
+            while uiState.mode == "run" do
+                local ev, p1, p2, p3, p4 = os.pullEvent("monitor_touch")
+                if p1 == vaultMonitorName then
+                    local now = os.clock()
+                    if not (p2 == lastTx and p3 == lastTy and (now - lastT) < 0.12) then
+                        lastTx, lastTy, lastT = p2, p3, now
+                        pcall(FN.handleRunEvent, ev, p1, p2, p3, p4, true)
+                    end
+                end
+            end
+        end)
+    end)
+    uiState.vaultBgActive = false
+    if not ok then error(err, 0) end
+end
+
 -- ============================================================
 -- [6. 仓储、出货分流、流体与烈焰人底层操作]
 -- ============================================================
-countItem = function(itemName)
-    local total = 0
-    for _, st in ipairs(STORAGES) do
-        local ok, list = pcall(st.wrap.list)
-        if ok and list then
-            for _, item in pairs(list) do
-                if item.name == itemName then
-                    total = total + item.count
-                end
-            end
-        end
+local STOCK_SNAP_TTL = 0.8
+local stockSnap = { items = nil, itemAt = 0, fluids = nil, fluidAt = 0 }
+
+function FN.invalidateStockSnap(itemsOnly)
+    stockSnap.items = nil
+    stockSnap.itemAt = 0
+    if not itemsOnly then
+        stockSnap.fluids = nil
+        stockSnap.fluidAt = 0
     end
-    return total
 end
 
-function FN.countFluid(fluidName)
-    local total = 0
-    for _, tk in ipairs(TANKS) do
-        local ok, tanks = pcall(tk.wrap.tanks)
-        if ok and tanks then
-            for _, t in pairs(tanks) do
-                if t.name == fluidName then
-                    total = total + (t.amount or 0)
+function FN.seedItemSnap(map)
+    if type(map) == "table" then
+        local copy = {}
+        for k, v in pairs(map) do
+            if v and v > 0 then copy[k] = v end
+        end
+        stockSnap.items = copy
+        stockSnap.itemAt = os.clock()
+    end
+end
+
+function FN.seedFluidSnap(fMap)
+    if type(fMap) == "table" then
+        local copy = {}
+        for k, v in pairs(fMap) do
+            local amt = (type(v) == "table") and (v.amount or 0) or (tonumber(v) or 0)
+            if amt > 0 then copy[k] = amt end
+        end
+        stockSnap.fluids = copy
+        stockSnap.fluidAt = os.clock()
+    end
+end
+
+function FN.adjustItemSnap(itemName, delta)
+    if not stockSnap.items or not itemName or not delta or delta == 0 then return end
+    local cur = (stockSnap.items[itemName] or 0) + delta
+    if cur <= 0 then
+        stockSnap.items[itemName] = nil
+    else
+        stockSnap.items[itemName] = cur
+    end
+end
+
+function FN.adjustFluidSnap(fluidName, delta)
+    if not stockSnap.fluids or not fluidName or not delta or delta == 0 then return end
+    local cur = (stockSnap.fluids[fluidName] or 0) + delta
+    if cur <= 0 then
+        stockSnap.fluids[fluidName] = nil
+    else
+        stockSnap.fluids[fluidName] = cur
+    end
+end
+
+function FN.refreshItemSnap()
+    local map = {}
+    local lists = {}
+    local tasks = {}
+    for idx, st in ipairs(STORAGES) do
+        table.insert(tasks, function()
+            local ok, list = pcall(st.wrap.list)
+            if ok and list then lists[idx] = list end
+        end)
+    end
+    FN.parallelRun(tasks)
+    for idx = 1, #STORAGES do
+        local list = lists[idx]
+        if list then
+            for _, item in pairs(list) do
+                if item and item.name and (item.count or 0) > 0 then
+                    map[item.name] = (map[item.name] or 0) + item.count
                 end
             end
         end
     end
-    return total
+    stockSnap.items = map
+    stockSnap.itemAt = os.clock()
+    return map
+end
+
+function FN.refreshFluidSnap()
+    local fMap = {}
+    local tLists = {}
+    local tasks = {}
+    for idx, tk in ipairs(TANKS) do
+        table.insert(tasks, function()
+            local ok, tanks = pcall(tk.wrap.tanks)
+            if ok and tanks then tLists[idx] = tanks end
+        end)
+    end
+    FN.parallelRun(tasks)
+    for idx = 1, #TANKS do
+        local tanks = tLists[idx]
+        if tanks then
+            for _, t in pairs(tanks) do
+                if t and t.name and t.name ~= "" and (t.amount or 0) > 0 then
+                    fMap[t.name] = (fMap[t.name] or 0) + t.amount
+                end
+            end
+        end
+    end
+    stockSnap.fluids = fMap
+    stockSnap.fluidAt = os.clock()
+    return fMap
+end
+
+countItem = function(itemName, forceFresh)
+    local now = os.clock()
+    if forceFresh or not stockSnap.items or (now - stockSnap.itemAt) > STOCK_SNAP_TTL then
+        FN.refreshItemSnap()
+    end
+    return (stockSnap.items and stockSnap.items[itemName]) or 0
+end
+
+function FN.countFluid(fluidName, forceFresh)
+    local now = os.clock()
+    if forceFresh or not stockSnap.fluids or (now - stockSnap.fluidAt) > STOCK_SNAP_TTL then
+        FN.refreshFluidSnap()
+    end
+    return (stockSnap.fluids and stockSnap.fluids[fluidName]) or 0
 end
 
 function FN.pushItemsFromStorage(targetName, itemName, count)
@@ -5655,40 +6073,213 @@ function FN.pushItemsFromStorage(targetName, itemName, count)
             end
         end
     end
+    local movedQty = count - remain
+    if movedQty > 0 then FN.adjustItemSnap(itemName, -movedQty) end
     return remain == 0
 end
 
-function FN.pullAllToStorage(fromName, fromWrap, destItemName)
+function FN.snapshotStorageAvail()
+    local snap = {}
+    local snapTasks = {}
+    for sIdx, stor in ipairs(STORAGES) do
+        table.insert(snapTasks, function()
+            local okL, list = pcall(stor.wrap.list)
+            if okL and list then snap[sIdx] = list end
+        end)
+    end
+    FN.parallelRun(snapTasks)
+    local avail = {}
+    for sIdx = 1, #STORAGES do
+        if snap[sIdx] then
+            avail[sIdx] = {}
+            for slot, item in pairs(snap[sIdx]) do
+                if item and item.name and (item.count or 0) > 0 then
+                    avail[sIdx][slot] = { name = item.name, count = item.count }
+                end
+            end
+        end
+    end
+    return avail
+end
+
+function FN.pushFromAvail(avail, targetName, itemName, count)
+    if uiState.mode == "run" and FN.pollRunEvents() then return false end
+    local remain = count
+    if avail then
+        for sIdx = 1, #STORAGES do
+            if remain <= 0 then break end
+            local sMap = avail[sIdx]
+            if sMap then
+                for slot, entry in pairs(sMap) do
+                    if remain <= 0 then break end
+                    if entry.name == itemName and entry.count > 0 then
+                        local want = math.min(remain, entry.count)
+                        local okP, moved = pcall(STORAGES[sIdx].wrap.pushItems, targetName, slot, want)
+                        moved = (okP and moved) or 0
+                        entry.count = math.max(0, entry.count - want)
+                        if moved > 0 then
+                            remain = remain - moved
+                            FN.adjustItemSnap(itemName, -moved)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if remain > 0 then
+        return FN.pushItemsFromStorage(targetName, itemName, remain)
+    end
+    return true
+end
+
+function FN.pushBatchFromStorage(requests)
+    if not requests or #requests == 0 then return true end
+    if uiState.mode == "run" and FN.pollRunEvents() then return false end
+    if #requests == 1 and #STORAGES <= 1 then
+        return FN.pushItemsFromStorage(requests[1].target, requests[1].item, requests[1].count)
+    end
+
+    local avail = FN.snapshotStorageAvail()
+    local movedByReq = {}
+    local pushTasks = {}
+
+    for rIdx, req in ipairs(requests) do
+        movedByReq[rIdx] = 0
+        local remain = req.count or 0
+        for sIdx = 1, #STORAGES do
+            if remain <= 0 then break end
+            local sMap = avail[sIdx]
+            if sMap then
+                for slot, entry in pairs(sMap) do
+                    if remain <= 0 then break end
+                    if entry.name == req.item and entry.count > 0 then
+                        local take = math.min(remain, entry.count)
+                        entry.count = entry.count - take
+                        remain = remain - take
+                        local pStor, pSlot, pTarget, pTake, pItem, idx = STORAGES[sIdx], slot, req.target, take, req.item, rIdx
+                        table.insert(pushTasks, function()
+                            local okP, moved = pcall(pStor.wrap.pushItems, pTarget, pSlot, pTake)
+                            moved = (okP and moved) or 0
+                            if moved > 0 then
+                                movedByReq[idx] = movedByReq[idx] + moved
+                                FN.adjustItemSnap(pItem, -moved)
+                            end
+                        end)
+                    end
+                end
+            end
+        end
+    end
+
+    FN.parallelRun(pushTasks)
+
+    -- 兜底补推（处理快照与推送之间的极短变动）
+    for rIdx, req in ipairs(requests) do
+        local short = (req.count or 0) - (movedByReq[rIdx] or 0)
+        if short > 0 then
+            if not FN.pushItemsFromStorage(req.target, req.item, short) then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+function FN.buildStorageAffinityMap()
+    local hasMap = {}
+    if #STORAGES == 0 then return hasMap end
+    local lists = {}
+    local tasks = {}
+    for idx, st in ipairs(STORAGES) do
+        table.insert(tasks, function()
+            local sOk, sList = pcall(st.wrap.list)
+            if sOk and sList then lists[idx] = sList end
+        end)
+    end
+    FN.parallelRun(tasks)
+    for idx, st in ipairs(STORAGES) do
+        local sList = lists[idx]
+        if sList then
+            local seen = {}
+            for _, sItem in pairs(sList) do
+                if sItem and sItem.name and not seen[sItem.name] then
+                    seen[sItem.name] = true
+                    if not hasMap[sItem.name] then hasMap[sItem.name] = {} end
+                    table.insert(hasMap[sItem.name], st)
+                end
+            end
+        end
+    end
+    return hasMap
+end
+
+function FN.pullAllToStorage(fromName, fromWrap, destItemName, preList, storageHasMap)
     if not fromWrap or not fromWrap.list or not fromWrap.pushItems then return 0 end
-    local ok, list = pcall(fromWrap.list)
-    if not ok or not list then return 0 end
+    local list = preList
+    if list == nil then
+        local ok, l = pcall(fromWrap.list)
+        if not ok or not l then return 0 end
+        list = l
+    end
+    if next(list) == nil then return 0 end
 
     local useChest = (not uiState.autoActive) and (destItemName ~= nil) and (uiState.outputDest == "chest") and FN.hasOutputChest()
-    local grandTotal = 0
-
+    local slots = {}
+    local needStorageScan = false
     for slot, item in pairs(list) do
-        local movedTotal = 0
+        if item and item.name and (item.count or 0) > 0 then
+            local toChest = useChest and (item.name == destItemName)
+            if not toChest then needStorageScan = true end
+            table.insert(slots, { slot = slot, item = item, toChest = toChest, moved = 0 })
+        end
+    end
+    if #slots == 0 then return 0 end
 
-        if useChest and item.name == destItemName then
-            movedTotal = movedTotal + (fromWrap.pushItems(outputChest.name, slot) or 0)
+    local hasMap = storageHasMap
+    if needStorageScan and not hasMap then
+        hasMap = FN.buildStorageAffinityMap()
+    end
+
+    -- 第一轮：所有槽位并发推向首选目标（出货箱或已有同类物品的仓库）
+    local firstTasks = {}
+    for _, entry in ipairs(slots) do
+        local e = entry
+        if e.toChest then
+            table.insert(firstTasks, function()
+                e.moved = e.moved + (fromWrap.pushItems(outputChest.name, e.slot) or 0)
+            end)
+        else
+            local prefList = hasMap and hasMap[e.item.name]
+            local firstTarget = (prefList and prefList[1]) or STORAGES[1]
+            if firstTarget then
+                e.firstTriedName = firstTarget.name
+                table.insert(firstTasks, function()
+                    e.moved = e.moved + (fromWrap.pushItems(firstTarget.name, e.slot) or 0)
+                end)
+            end
+        end
+    end
+    FN.parallelRun(firstTasks)
+
+    -- 第二轮：仅对未完全推空的槽位执行补推与满仓等待兜底
+    local grandTotal = 0
+    for _, e in ipairs(slots) do
+        local slot, item = e.slot, e.item
+        local movedTotal = e.moved
+        if e.toChest then
             while movedTotal < item.count and not uiState.stopRequested do
-                FN.setStatus("Output Chest Full!")
+                FN.setStatus("Output Chest Full!", true)
                 FN.speak("出货箱已满，请及时取走成品")
                 FN.smartSleep(1)
                 movedTotal = movedTotal + (fromWrap.pushItems(outputChest.name, slot) or 0)
             end
         else
-            for _, st in ipairs(STORAGES) do
-                local hasSame = false
-                local sOk, sList = pcall(st.wrap.list)
-                if sOk and sList then
-                    for _, sItem in pairs(sList) do
-                        if sItem.name == item.name then hasSame = true break end
+            if movedTotal < item.count and hasMap and hasMap[item.name] then
+                for _, st in ipairs(hasMap[item.name]) do
+                    if st.name ~= e.firstTriedName then
+                        movedTotal = movedTotal + (fromWrap.pushItems(st.name, slot) or 0)
+                        if movedTotal >= item.count then break end
                     end
-                end
-                if hasSame then
-                    movedTotal = movedTotal + (fromWrap.pushItems(st.name, slot) or 0)
-                    if movedTotal >= item.count then break end
                 end
             end
             if movedTotal < item.count then
@@ -5698,7 +6289,7 @@ function FN.pullAllToStorage(fromName, fromWrap, destItemName)
                 end
             end
             while movedTotal < item.count and not uiState.stopRequested do
-                FN.setStatus("Storage Full!")
+                FN.setStatus("Storage Full!", true)
                 FN.speak("仓库已满，请及时清理空间")
                 FN.smartSleep(1)
                 for _, st in ipairs(STORAGES) do
@@ -5706,6 +6297,7 @@ function FN.pullAllToStorage(fromName, fromWrap, destItemName)
                     if movedTotal >= item.count then break end
                 end
             end
+            if movedTotal > 0 then FN.adjustItemSnap(item.name, movedTotal) end
         end
         grandTotal = grandTotal + movedTotal
     end
@@ -5745,6 +6337,8 @@ function FN.pushFluidToTarget(targetName, targetWrap, fluidName, amountMb, check
             end
         end
     end
+    local movedMb = need - remain
+    if movedMb > 0 then FN.adjustFluidSnap(fluidName, -movedMb) end
     return remain == 0, remain > 0 and "Fluid push failed!" or nil
 end
 
@@ -5817,36 +6411,82 @@ function FN.ensureBurnerHeat(stationKey, heatLevel)
     return true
 end
 
-function FN.cleanSingleStation(st)
-    if not st then return 0 end
-    local rescued = 0
-    if st.depot   then rescued = rescued + (FN.pullAllToStorage(st.depotName, st.depot) or 0) end
-    if st.tool    then rescued = rescued + (FN.pullAllToStorage(st.toolName, st.tool) or 0) end
-    if st.basin   then rescued = rescued + (FN.pullAllToStorage(st.basinName, st.basin) or 0) end
-    if st.inWrap  then rescued = rescued + (FN.pullAllToStorage(st.inName, st.inWrap) or 0) end
-    if st.outWrap then rescued = rescued + (FN.pullAllToStorage(st.outName, st.outWrap) or 0) end
+function FN.collectStationInventories(st, outList, seen)
+    if not st then return end
+    local function addInv(name, wrap)
+        if not wrap or not wrap.list or not wrap.pushItems then return end
+        local key = name or tostring(wrap)
+        if seen then
+            if seen[key] then return end
+            seen[key] = true
+        end
+        table.insert(outList, { name = name, wrap = wrap })
+    end
+    addInv(st.depotName, st.depot)
+    addInv(st.toolName, st.tool)
+    addInv(st.basinName, st.basin)
+    addInv(st.inName, st.inWrap)
+    addInv(st.outName, st.outWrap)
     if st.grid then
         for r = 1, 5 do
             if st.grid[r] then
                 for c = 1, 5 do
                     local cell = st.grid[r][c]
                     if cell and cell.wrap then
-                        rescued = rescued + (FN.pullAllToStorage(cell.name, cell.wrap) or 0)
+                        addInv(cell.name, cell.wrap)
                     end
                 end
             end
         end
     end
+end
+
+function FN.cleanInventoryList(invs)
+    if not invs or #invs == 0 then return 0 end
+    -- 1. 并发扫描所有待清理工位容器
+    local nonEmpty = {}
+    local scanTasks = {}
+    for _, inv in ipairs(invs) do
+        local target = inv
+        table.insert(scanTasks, function()
+            local ok, list = pcall(target.wrap.list)
+            if ok and list and next(list) ~= nil then
+                table.insert(nonEmpty, { name = target.name, wrap = target.wrap, list = list })
+            end
+        end)
+    end
+    FN.parallelRun(scanTasks)
+    if #nonEmpty == 0 then return 0 end
+
+    -- 2. 一次性并发构建仓库同类归档映射，再并发抽回所有非空工位
+    local hasMap = FN.buildStorageAffinityMap()
+    local rescued = 0
+    local pullTasks = {}
+    for _, itemInv in ipairs(nonEmpty) do
+        local target = itemInv
+        table.insert(pullTasks, function()
+            rescued = rescued + (FN.pullAllToStorage(target.name, target.wrap, nil, target.list, hasMap) or 0)
+        end)
+    end
+    FN.parallelRun(pullTasks)
     return rescued
+end
+
+function FN.cleanSingleStation(st)
+    if not st then return 0 end
+    local invs = {}
+    FN.collectStationInventories(st, invs, {})
+    return FN.cleanInventoryList(invs)
 end
 
 function FN.cleanAllStations()
     FN.setStatus("Cleaning stations...")
-    local total = 0
+    local invs = {}
+    local seen = {}
     for _, st in pairs(STATIONS) do
-        total = total + FN.cleanSingleStation(st)
+        FN.collectStationInventories(st, invs, seen)
     end
-    return total
+    return FN.cleanInventoryList(invs)
 end
 
 -- 取消生产后两段式彻底吸出：立刻吸出 + 等待正在下落/加工中的物品落位后二次吸出
@@ -5980,14 +6620,17 @@ diagnoseRecipeCached = function(rec, wantItems, compactMode)
     local missI, missF, subs = {}, {}, {}
     local okTarget = simCan(rec, wantTimes, {}, makeFluidMap(), {}, missI, missF, subs)
 
-    local mParts = {}
+    local mEntries = {}
     for id, cnt in pairs(missI) do
-        table.insert(mParts, FN.itemDisplayName(id) .. "x" .. tostring(cnt))
+        table.insert(mEntries, { text = FN.itemDisplayName(id) .. "x" .. tostring(cnt), id = id, qty = cnt, isFluid = false })
     end
     for id, mb in pairs(missF) do
-        table.insert(mParts, FN.fluidDisplayName(id) .. tostring(mb) .. "mB")
+        table.insert(mEntries, { text = FN.fluidDisplayName(id) .. tostring(mb) .. "mB", id = id, qty = mb, isFluid = true })
     end
-    table.sort(mParts)
+    table.sort(mEntries, function(a, b) return a.text < b.text end)
+    local mParts = {}
+    for _, e in ipairs(mEntries) do table.insert(mParts, e.text) end
+    local firstMiss = mEntries[1]
 
     local sParts = {}
     if not compactMode then
@@ -5998,12 +6641,72 @@ diagnoseRecipeCached = function(rec, wantItems, compactMode)
     end
 
     return {
-        ok        = okTarget,
-        wantItems = wantTimes * outPer,
-        maxItems  = maxTimes * outPer,
-        missText  = table.concat(mParts, " "),
-        subText   = table.concat(sParts, " ")
+        ok           = okTarget,
+        wantItems    = wantTimes * outPer,
+        maxItems     = maxTimes * outPer,
+        missText     = table.concat(mParts, " "),
+        missFirstId  = firstMiss and firstMiss.id or nil,
+        missFirstQty = firstMiss and firstMiss.qty or nil,
+        missIsFluid  = firstMiss and firstMiss.isFluid or false,
+        subText      = table.concat(sParts, " ")
     }
+end
+
+function FN.jumpToItemTarget(itemId, wantQty, isFluid)
+    if not itemId or itemId == "" then return false end
+    if isFluid then
+        uiState.mode = "vault"
+        uiState.vaultSubTab = "fluids"
+        uiState.vaultSearching = false
+        FN.refreshFluidTelemetry()
+        FN.setToast(tr("Missing fluid: ", "缺流体: ") .. FN.fluidDisplayName(itemId), 2.5)
+        return true
+    end
+    local targetIdx = nil
+    for idx, r in ipairs(RECIPES) do
+        if r.output == itemId then
+            targetIdx = idx
+            if not getMissingStation(r) then break end
+        end
+    end
+    if targetIdx then
+        uiState.mode = "menu"
+        uiState.filter = "all"
+        uiState.recipeModFilter = "all"
+        uiState.recipeSubCat = nil
+        uiState.searchQuery = ""
+        uiState.searching = false
+        uiState.onlyCraftable = false
+        uiState.selectedIdx = targetIdx
+        if wantQty and wantQty > 0 then
+            uiState.targetStock = wantQty
+        end
+        local filtered = getFilteredRecipes()
+        local pos = 1
+        for i, e in ipairs(filtered) do
+            if e.idx == targetIdx then pos = i break end
+        end
+        local _, curH = term.getSize()
+        if monitor then _, curH = monitor.getSize() end
+        local listRows = math.max(3, curH - 8)
+        uiState.page = math.floor((pos - 1) / listRows) + 1
+        local r = RECIPES[targetIdx]
+        local qTxt = (wantQty and wantQty > 0) and (" x" .. tostring(wantQty)) or ""
+        FN.setToast(tr("Jump -> ", "跳转配方: ") .. recLabel(r) .. qTxt, 2.5)
+        return true
+    end
+    -- 无合成配方：跳转到全仓检索并直接定位该原料
+    uiState.mode = "vault"
+    uiState.vaultSubTab = "storage"
+    uiState.vaultModFilter = "all"
+    uiState.vaultSubCat = nil
+    uiState.vaultSearching = false
+    uiState.vaultSearch = FN.itemDisplayName(itemId)
+    uiState.vaultSelId = itemId
+    uiState.vaultPage = 1
+    FN.refreshVaultIndex()
+    FN.setToast(tr("No recipe -> Vault: ", "无配方，已查仓: ") .. FN.itemDisplayName(itemId), 2.5)
+    return true
 end
 
 function FN.canCraftVirtual(rec, times, vItems, vFluids, stack)
@@ -6070,7 +6773,7 @@ end
 
 function FN.getPlanningBatchLimit(rec)
     local maxB = math.max(1, CONFIG.BATCH_SIZE or 16)
-    if rec.kind == "sequence" then return maxB end
+    if rec.kind == "sequence" or rec.kind == "craft" then return maxB end
     return FN.getStationBatchLimit(rec)
 end
 
@@ -6204,11 +6907,23 @@ function FN.executeSingleRecipe(rec, batch, isTopLevel)
         local st = STATIONS.deploy
         uiState.progress = "Deploy " .. shortName(rec.held) .. bTag
         FN.setStatus("Deploying...")
-        if not FN.pushItemsFromStorage(st.depotName, rec.base, batch) then return false end
-        local oldSig = FN.getDepotSignature(st.depot)
-        if not FN.pushItemsFromStorage(st.toolName, rec.held, batch) then
-            FN.pullAllToStorage(st.depotName, st.depot)
-            return false
+        local oldSig = nil
+        if batch > 1 then
+            local okBatch = FN.pushBatchFromStorage({
+                { target = st.depotName, item = rec.base, count = batch },
+                { target = st.toolName,  item = rec.held, count = batch }
+            })
+            if not okBatch then
+                FN.cleanSingleStation(st)
+                return false
+            end
+        else
+            if not FN.pushItemsFromStorage(st.depotName, rec.base, batch) then return false end
+            oldSig = FN.getDepotSignature(st.depot)
+            if not FN.pushItemsFromStorage(st.toolName, rec.held, batch) then
+                FN.pullAllToStorage(st.depotName, st.depot)
+                return false
+            end
         end
         if batch == 1 then
             FN.waitDepotChange(st.depot, oldSig, 10)
@@ -6230,19 +6945,34 @@ function FN.executeSingleRecipe(rec, batch, isTopLevel)
         if rec.heat then
             if not FN.ensureBurnerHeat(rec.kind, rec.heat) then return false end
         end
-        if rec.fluids then
-            for _, fl in ipairs(rec.fluids) do
+        if rec.fluids and #rec.fluids > 0 then
+            if #rec.fluids == 1 then
+                local fl = rec.fluids[1]
                 local ok, err = FN.pushFluidToTarget(st.basinName, st.basin, fl[1], fl[2] * batch, true)
                 if not ok then FN.setStatus(err or "Basin Fluid Err") return false end
+            else
+                local flErr = nil
+                local flTasks = {}
+                for _, fl in ipairs(rec.fluids) do
+                    local fId, fAmt = fl[1], fl[2] * batch
+                    table.insert(flTasks, function()
+                        local ok, err = FN.pushFluidToTarget(st.basinName, st.basin, fId, fAmt, true)
+                        if not ok and not flErr then flErr = err or "Basin Fluid Err" end
+                    end)
+                end
+                FN.parallelRun(flTasks)
+                if flErr then FN.setStatus(flErr) return false end
             end
         end
         uiState.progress = rec.kind .. " basin" .. bTag
         FN.setStatus("Loading Basin...")
-        for _, inp in ipairs(rec.inputs) do
-            if not FN.pushItemsFromStorage(st.basinName, inp[1], inp[2] * batch) then
-                FN.pullAllToStorage(st.basinName, st.basin)
-                return false
-            end
+        local basinReqs = {}
+        for _, inp in ipairs(rec.inputs or {}) do
+            table.insert(basinReqs, { target = st.basinName, item = inp[1], count = inp[2] * batch })
+        end
+        if not FN.pushBatchFromStorage(basinReqs) then
+            FN.pullAllToStorage(st.basinName, st.basin)
+            return false
         end
         FN.setStatus("Waiting Basin...")
         local waited = 0
@@ -6330,7 +7060,34 @@ function FN.executeSingleRecipe(rec, batch, isTopLevel)
 
         uiState.progress = "Base " .. shortName(rec.base)
         FN.setStatus("Placing Base...")
-        if not FN.pushItemsFromStorage(curDepotName, rec.base, 1) then return false end
+        -- 整轮序列装配共享一次并发仓库槽位快照，并预注单流体注液器，避免每步反复全仓扫描
+        local seqAvail = FN.snapshotStorageAvail()
+        local prefillSpoutFluid, prefillSpoutAmt = nil, 0
+        if firstStep.type ~= "spout" and STATIONS.spout and STATIONS.spout.spout then
+            local uniqueFl = {}
+            for _, step in ipairs(rec.steps) do
+                if step.type == "spout" and step.fluid then
+                    uniqueFl[step.fluid] = (uniqueFl[step.fluid] or 0) + (step.amount or 0) * (rec.loops or 1)
+                end
+            end
+            local flCnt = 0
+            for fId, fTot in pairs(uniqueFl) do
+                flCnt = flCnt + 1
+                prefillSpoutFluid, prefillSpoutAmt = fId, math.min(1000, fTot)
+            end
+            if flCnt ~= 1 then prefillSpoutFluid = nil end
+        end
+
+        local baseOk = false
+        if prefillSpoutFluid and prefillSpoutAmt > 0 then
+            FN.parallelRun({
+                function() baseOk = FN.pushFromAvail(seqAvail, curDepotName, rec.base, 1) end,
+                function() FN.pushFluidToTarget(STATIONS.spout.spoutName, STATIONS.spout.spout, prefillSpoutFluid, prefillSpoutAmt, true) end
+            })
+        else
+            baseOk = FN.pushFromAvail(seqAvail, curDepotName, rec.base, 1)
+        end
+        if not baseOk then return false end
 
         for r = 1, rec.loops do
             for s, step in ipairs(rec.steps) do
@@ -6356,7 +7113,7 @@ function FN.executeSingleRecipe(rec, batch, isTopLevel)
                 FN.setStatus("Sequencing...")
 
                 if step.type == "deploy" then
-                    if not FN.pushItemsFromStorage(targetSt.toolName, step.item, 1) then
+                    if not FN.pushFromAvail(seqAvail, targetSt.toolName, step.item, 1) then
                         FN.pullAllToStorage(curDepotName, curDepotWrap)
                         return false
                     end
@@ -6396,16 +7153,18 @@ function FN.executeSingleRecipe(rec, batch, isTopLevel)
         FN.cleanSingleStation(st)
         uiState.progress = string.format("5x5 (%d slots)", #(rec.grid or {}))
         FN.setStatus("Crafting 5x5...")
+        local craftReqs = {}
         for _, cell in ipairs(rec.grid or {}) do
-            if FN.pollRunEvents() then
-                FN.cleanSingleStation(st)
-                return false
-            end
             local slotObj = st.grid[cell.row] and st.grid[cell.row][cell.col]
-            if not slotObj or not FN.pushItemsFromStorage(slotObj.name, cell.item, 1) then
+            if not slotObj then
                 FN.cleanSingleStation(st)
                 return false
             end
+            table.insert(craftReqs, { target = slotObj.name, item = cell.item, count = 1 })
+        end
+        if not FN.pushBatchFromStorage(craftReqs) then
+            FN.cleanSingleStation(st)
+            return false
         end
         FN.pulseCrafterRedstone()
         local waited = 0
@@ -6492,7 +7251,9 @@ function FN.runProduction(rec)
     local announcedReached = false
 
     FN.cleanAllStations()
+    FN.invalidateStockSnap()
 
+    FN.runWithVaultTouch(function()
     while not uiState.stopRequested do
         if not toChest then
             uiState.runCount = countItem(rec.output)
@@ -6502,7 +7263,7 @@ function FN.runProduction(rec)
         if uiState.runGoal > 0 and uiState.runCount >= uiState.runGoal then
             uiState.subTask = "-"
             uiState.progress = "Done"
-            FN.setStatus("Target Reached!")
+            FN.setStatus("Target Reached!", true)
             if not announcedReached then
                 FN.speak(cnName .. (toChest and "已全部送达出货箱" or "已达到目标库存"), true)
                 announcedReached = true
@@ -6539,6 +7300,7 @@ function FN.runProduction(rec)
                     FN.drawUI(true)
                 end)
                 if doneCount == 0 and not uiState.stopRequested then
+                    FN.invalidateStockSnap()
                     uiState.fail = uiState.fail + 1
                     FN.pushLog("Step failed, retrying...")
                     FN.drawUI(true)
@@ -6546,6 +7308,7 @@ function FN.runProduction(rec)
             end
         end
     end
+    end)
 
     local elapsed = math.floor(os.clock() - (uiState.runStartTime or os.clock()))
     local producedQty = uiState.success * (rec.outCount or 1)
@@ -6594,7 +7357,9 @@ function FN.runCartProduction()
     FN.cleanAllStations()
 
     local completedOrders = 0
+    FN.invalidateStockSnap()
 
+    FN.runWithVaultTouch(function()
     for idx, order in ipairs(queue) do
         if uiState.stopRequested then break end
         local rec = RECIPES[order.recIdx]
@@ -6629,6 +7394,7 @@ function FN.runCartProduction()
                         FN.drawUI(true)
                     end)
                     if doneCount == 0 and not uiState.stopRequested then
+                        FN.invalidateStockSnap()
                         uiState.fail = uiState.fail + 1
                         FN.pushLog("Step failed, retrying...")
                         FN.drawUI(true)
@@ -6647,12 +7413,13 @@ function FN.runCartProduction()
             end
         end
     end
+    end)
 
     if not uiState.stopRequested then
         FN.cleanAllStations()
         uiState.subTask = "-"
         uiState.progress = "All Done"
-        FN.setStatus("Cart Completed!")
+        FN.setStatus("Cart Completed!", true)
         local cEl = math.floor(os.clock() - (uiState.runStartTime or os.clock()))
         FN.recordJobHistory("cart", string.format("%s(%d)", tr("Cart", "购物车"), completedOrders), uiState.success, cEl, "ok")
         FN.speak("购物车全部订单已完成", true)
@@ -6711,7 +7478,9 @@ function FN.checkAndRunPassive()
 
                         FN.speak("被动补货开始生产" .. getCnName(rec.name))
                         FN.cleanAllStations()
+                        FN.invalidateStockSnap()
 
+                        FN.runWithVaultTouch(function()
                         while countItem(rec.output) < rule.minStock and not uiState.stopRequested do
                             local rem = rule.minStock - countItem(rec.output)
                             local want = math.min(FN.getPlanningBatchLimit(rec), math.max(1, math.ceil(rem / (rec.outCount or 1))))
@@ -6729,6 +7498,7 @@ function FN.checkAndRunPassive()
                             end)
                             if doneCount == 0 then break end
                         end
+                        end)
 
                         local aEl = math.floor(os.clock() - (uiState.runStartTime or os.clock()))
                         local aQty = uiState.success * (rec.outCount or 1)
@@ -6863,6 +7633,20 @@ function FN.handleHostRemoteCmd(msg)
         FN.toggleIdleZero()
         FN.broadcastState(true, true)
         FN.drawUI(true)
+    elseif act == "dict_req" then
+        FN.sendDictSync()
+    elseif act == "stock_dirty" then
+        if FN.invalidateStockSnap then FN.invalidateStockSnap() end
+        uiState.stockCache.idx = -1
+        uiState.vaultDirty = true
+    elseif act == "add_cart_by_item" and msg.itemId then
+        local rIdx = FN.findRecipeIdxByOutput(msg.itemId)
+        if rIdx then
+            local _, txt = FN.addToCart(rIdx, msg.qty or 1)
+            FN.setToast("Vault: " .. tostring(txt), 2.5)
+            FN.broadcastState(true, true)
+            FN.drawUI(true)
+        end
     elseif act == "start_single" then
         local rec = RECIPES[msg.recIdx or 1]
         if rec and getMissingStation(rec) == nil and #STORAGES > 0 then
@@ -7044,6 +7828,18 @@ function FN.handleButton(id, maxPage, grp)
         return
     elseif id == "v_toggle_idle0" then
         FN.toggleIdleZero()
+        return
+    elseif id == "jump_miss" then
+        if uiState.jumpMiss then
+            FN.jumpToItemTarget(uiState.jumpMiss.id, uiState.jumpMiss.qty, uiState.jumpMiss.isFluid)
+        end
+        return
+    elseif id:sub(1, 9) == "jump_ing_" then
+        local idx = tonumber(id:sub(10))
+        local target = idx and uiState.jumpIngs and uiState.jumpIngs[idx] or nil
+        if target then
+            FN.jumpToItemTarget(target.id, target.qty, target.isFluid)
+        end
         return
     elseif id:sub(1, 3) == "sc_" then
         FN.handleSpeedCtrlButton(id)

@@ -24,7 +24,7 @@ local CONFIG = {
     -- MONITOR_NAME = ""           : 自动绑定第一个检测到的外接显示器
     -- MONITOR_NAME = "monitor_0"  : 锁定唯一外接显示器（避免抢占有线网络上的其他大屏）
     -- MONITOR_ONLY = true         : 仅在外接大屏渲染完整界面，电脑本体只显示精简状态提示（未接大屏或口袋电脑时自动回退到本体）
-    MONITOR_NAME       = "monitor_1",
+    MONITOR_NAME       = "",
     MONITOR_ONLY       = true,
     TOUCH_DEBOUNCE     = 0.16,   -- 160ms 大屏防抖，防止贴脸+网线双触发
 

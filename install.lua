@@ -6,8 +6,8 @@
 -- ============================================================
 
 -- [Edit these 2 lines to match your GitHub repo]
-local GITHUB_USER   = "XYHxiaohei"
-local GITHUB_REPO   = "pixel-factory-os"
+local GITHUB_USER   = "YOUR_GITHUB_USER"
+local GITHUB_REPO   = "YOUR_REPO_NAME"
 local GITHUB_BRANCH = "main"
 
 local BASE_URL = string.format(
@@ -264,20 +264,21 @@ else
         print("  [2] Pocket Terminal (PAD)")
         print("  [3] Pixel Music Jukebox")
         print("  [4] Update Host Only (keep config)")
+        print("  [5] Vault Terminal #2 (Standalone)")
         term.setTextColor(colors.cyan)
-        print("  [5] Mod Packs (Dicts & Recipes)  >")
+        print("  [6] Mod Packs (Dicts & Recipes)  >")
         term.setTextColor(colors.lightGray)
         print("  [0] Exit")
         term.setTextColor(colors.white)
-        write("\nEnter [0-5]: ")
+        write("\nEnter [0-6]: ")
         choice = read()
-        if choice == "5" then
+        if choice == "6" then
             runModPacksMenu()
         elseif choice == "0" or choice == "" then
             term.setTextColor(colors.orange)
             print("Exited.")
             return
-        elseif choice == "1" or choice == "2" or choice == "3" or choice == "4" then
+        elseif choice == "1" or choice == "2" or choice == "3" or choice == "4" or choice == "5" then
             break
         end
     end
@@ -308,6 +309,11 @@ elseif choice == "4" then
     plan = {
         { "startup.lua",       false },
         { "code_artifact.lua", false },
+    }
+elseif choice == "5" then
+    plan = {
+        { "startup.lua",       false },
+        { "factory_vault.lua", false },
     }
 end
 

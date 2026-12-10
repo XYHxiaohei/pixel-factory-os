@@ -26,7 +26,7 @@ local function detectProgram()
     if forced then return forced end
     local candidates = (pocket ~= nil)
         and { "factory_pad.lua", "code_artifact.lua" }
-        or  { "code_artifact.lua", "cc.lua", "factory_pad.lua" }
+        or  { "code_artifact.lua", "factory_vault.lua", "cc.lua", "factory_pad.lua" }
     for _, name in ipairs(candidates) do
         local p = resolveScript(name)
         if p then return p end
