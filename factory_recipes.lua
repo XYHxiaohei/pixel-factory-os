@@ -862,6 +862,8 @@ local function registerRecipes(M)
     M.deploy("Andesite Casing", "minecraft:stripped_oak_log", "create:andesite_alloy", "create:andesite_casing")
     M.deploy("Brass Casing",    "minecraft:stripped_oak_log", "create:brass_ingot",    "create:brass_casing")
     M.deploy("Copper Casing",   "minecraft:stripped_oak_log", "create:copper_ingot",   "create:copper_casing")
+    M.deploy("polished_rose_quartz", "create:rose_quartz", "create:sand_paper", "create:polished_rose_quartz")
+    
 
     -- ----- 单步注液器 (M.spout) -----
     M.spout("Blaze Cake",  "create:blaze_cake_base", "create:blaze_cake",     "minecraft:lava",  250)

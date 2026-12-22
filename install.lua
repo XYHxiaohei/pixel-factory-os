@@ -2,10 +2,9 @@
 -- Pixel Factory OS - One-Line Installer & Pack Manager (install.lua)
 -- Pure ASCII English (works on ALL CC: Tweaked servers without Unicode mod)
 -- Usage on any CC: Tweaked computer:
---   wget run https://raw.githubusercontent.com/<USER>/<REPO>/main/install.lua
+--   wget run https://raw.githubusercontent.com/XYHxiaohei/pixel-factory-os/main/install.lua
 -- ============================================================
 
--- [Edit these 2 lines to match your GitHub repo]
 local GITHUB_USER   = "XYHxiaohei"
 local GITHUB_REPO   = "pixel-factory-os"
 local GITHUB_BRANCH = "main"
@@ -21,15 +20,8 @@ local API_BASE = string.format(
 
 -- Optional fallback list if GitHub API is rate-limited (auto-scan is used first!)
 local FALLBACK_PACKS = {
-    dicts = {
-        -- "create.lua",
-        -- "create_aeronautics.lua",
-        -- "farmersdelight.lua",
-    },
-    recipes = {
-        -- "create_aeronautics.lua",
-        -- "farmersdelight.lua",
-    },
+    dicts = {},
+    recipes = {},
 }
 
 local function urlEncodePath(path)
@@ -114,7 +106,6 @@ local function fetchRepoFolderLua(folderName)
             return list, nil
         end
     end
-    -- Fallback to static list if API failed or folder is empty
     local fb = FALLBACK_PACKS[folderName] or {}
     if #fb > 0 then
         local list = {}
@@ -244,13 +235,6 @@ end
 -- Level 1: Main Entry
 clearHeader()
 
-if GITHUB_USER == "YOUR_GITHUB_USER" or GITHUB_REPO == "YOUR_REPO_NAME" then
-    term.setTextColor(colors.red)
-    print("\nPlease edit install.lua on GitHub and set")
-    print("GITHUB_USER and GITHUB_REPO at the top!")
-    return
-end
-
 local choice = nil
 if pocket then
     term.setTextColor(colors.cyan)
@@ -265,62 +249,116 @@ else
         print("  [3] Pixel Music Jukebox")
         print("  [4] Update Host Only (keep config)")
         print("  [5] Vault Terminal #2 (Standalone)")
+        print("  [6] Kitchen OS (Monet Kitchen)")
+        print("  [7] Skyport OS v7 (Tycoon Game)")
         term.setTextColor(colors.cyan)
-        print("  [6] Mod Packs (Dicts & Recipes)  >")
+        print("  [8] Mod Packs (Dicts & Recipes)  >")
         term.setTextColor(colors.lightGray)
         print("  [0] Exit")
         term.setTextColor(colors.white)
-        write("\nEnter [0-6]: ")
+        write("\nEnter [0-8]: ")
         choice = read()
-        if choice == "6" then
+        if choice == "8" then
             runModPacksMenu()
         elseif choice == "0" or choice == "" then
             term.setTextColor(colors.orange)
             print("Exited.")
             return
-        elseif choice == "1" or choice == "2" or choice == "3" or choice == "4" or choice == "5" then
+        elseif choice == "1" or choice == "2" or choice == "3" or choice == "4"
+            or choice == "5" or choice == "6" or choice == "7" then
             break
         end
     end
 end
 
+-- Entry format: { remotePath, localPath, preserveIfExists }
 local plan = {}
 if choice == "1" then
     if not fs.exists("dicts") then fs.makeDir("dicts") end
     if not fs.exists("recipes") then fs.makeDir("recipes") end
     plan = {
-        { "startup.lua",         false },
-        { "code_artifact.lua",   false },
-        { "factory_config.lua",  true  },
-        { "factory_dict.lua",    false },
-        { "factory_recipes.lua", false },
+        { "startup.lua",         "startup.lua",         false },
+        { "code_artifact.lua",   "code_artifact.lua",   false },
+        { "os_core.lua",         "os_core.lua",         false },
+        { "os_craft.lua",        "os_craft.lua",        false },
+        { "os_logistics.lua",    "os_logistics.lua",    false },
+        { "os_ui.lua",           "os_ui.lua",           false },
+        { "os_main.lua",         "os_main.lua",         false },
+        { "factory_config.lua",  "factory_config.lua",  true  },
+        { "factory_dict.lua",    "factory_dict.lua",    false },
+        { "factory_recipes.lua", "factory_recipes.lua", false },
     }
 elseif choice == "2" then
     plan = {
-        { "startup.lua",     false },
-        { "factory_pad.lua", false },
+        { "startup_pad.lua", "startup.lua",     false },
+        { "factory_pad.lua", "factory_pad.lua", false },
+        { "pad_core.lua",    "pad_core.lua",    false },
+        { "pad_gfx.lua",     "pad_gfx.lua",     false },
+        { "pad_sprites.lua", "pad_sprites.lua", false },
+        { "pad_home.lua",    "pad_home.lua",    false },
+        { "pad_apps.lua",    "pad_apps.lua",    false },
+        { "pad_extra.lua",   "pad_extra.lua",   false },
     }
 elseif choice == "3" then
     plan = {
-        { "startup.lua", false },
-        { "cc.lua",      false },
+        { "startup.lua", "startup.lua", false },
+        { "cc.lua",      "cc.lua",      false },
     }
 elseif choice == "4" then
     plan = {
-        { "startup.lua",       false },
-        { "code_artifact.lua", false },
+        { "startup.lua",       "startup.lua",       false },
+        { "code_artifact.lua", "code_artifact.lua", false },
+        { "os_core.lua",       "os_core.lua",       false },
+        { "os_craft.lua",      "os_craft.lua",      false },
+        { "os_logistics.lua",  "os_logistics.lua",  false },
+        { "os_ui.lua",         "os_ui.lua",         false },
+        { "os_main.lua",       "os_main.lua",       false },
     }
 elseif choice == "5" then
     plan = {
-        { "startup.lua",       false },
-        { "factory_vault.lua", false },
+        { "startup_vault.lua", "startup.lua",       false },
+        { "factory_vault.lua", "factory_vault.lua", false },
+        { "vault_config.lua",  "vault_config.lua",  true  },
+    }
+elseif choice == "6" then
+    plan = {
+        { "startup_kitchen.lua", "startup.lua",         false },
+        { "kitchen_os.lua",      "kitchen_os.lua",      false },
+        { "kitchen_config.lua",  "kitchen_config.lua",  true  },
+        { "kitchen_recipes.lua", "kitchen_recipes.lua", false },
+        { "kos_core.lua",        "kos_core.lua",        false },
+        { "kos_cook.lua",        "kos_cook.lua",        false },
+        { "kos_logistics.lua",   "kos_logistics.lua",   false },
+        { "kos_ui.lua",          "kos_ui.lua",          false },
+        { "kos_main.lua",        "kos_main.lua",        false },
+    }
+elseif choice == "7" then
+    if not fs.exists("skyport") then fs.makeDir("skyport") end
+    if not fs.exists("skyport/tapes") then fs.makeDir("skyport/tapes") end
+    plan = {
+        { "startup_skyport.lua", "startup.lua",        false },
+        { "skyport_tycoon.lua",  "skyport_tycoon.lua", false },
+        { "skyport/config.lua",  "skyport/config.lua", false },
+        { "skyport/state.lua",   "skyport/state.lua",  false },
+        { "skyport/ui.lua",      "skyport/ui.lua",     false },
+        { "skyport/world.lua",   "skyport/world.lua",  false },
+        { "skyport/market.lua",  "skyport/market.lua", false },
+        { "skyport/cabin.lua",   "skyport/cabin.lua",  false },
+        { "skyport/salvage.lua", "skyport/salvage.lua", false },
+        { "skyport/pages.lua",   "skyport/pages.lua",  false },
+        { "skyport/tapes/aurora_syn.dfpwm", "skyport/tapes/aurora_syn.dfpwm", false },
+        { "skyport/tapes/cloud_jazz.dfpwm", "skyport/tapes/cloud_jazz.dfpwm", false },
+        { "skyport/tapes/desert_sun.dfpwm", "skyport/tapes/desert_sun.dfpwm", false },
+        { "skyport/tapes/nordic_fog.dfpwm", "skyport/tapes/nordic_fog.dfpwm", false },
+        { "skyport/tapes/rain_night.dfpwm", "skyport/tapes/rain_night.dfpwm", false },
+        { "skyport/tapes/sunset_hwy.dfpwm", "skyport/tapes/sunset_hwy.dfpwm", false },
     }
 end
 
 print("\nDownloading...")
 local allOk = true
 for _, item in ipairs(plan) do
-    if not downloadFile(item[1], item[1], item[2]) then
+    if not downloadFile(item[1], item[2], item[3]) then
         allOk = false
     end
 end

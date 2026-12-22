@@ -14,7 +14,7 @@ local CONFIG = {
     -- [UI Language / 界面语言开关]
     -- false = Pure ASCII English (default, zero garbled text without Unicode mod)
     -- true  = Chinese UI (requires "CC: Tweaked Unicode Support" mod)
-    ENABLE_CN_UI       = false,
+    ENABLE_CN_UI       = true,
     CN_CHAR_WIDTH      = 2,      -- 中文字符占宽（默认 2 格全角；若字体偏窄改 1）
 
     -- 角色设置："host" | "receiver" | "remote"
@@ -99,7 +99,53 @@ local THEMES = {
         name = "Brass",
         cn   = "黄铜黑",
         palette = {
-            [colors.black]     = 0x11151C, -- 与莫奈加工中心 100% 同款深黑蓝底
+            [colors.black]     = 0x121316, -- 深炭黑画布底色
+            [colors.gray]      = 0x1C1E23, -- 炭灰卡片容器
+            [colors.lightGray] = 0x282B33, -- 浮起按钮 / 滑轨底槽
+            [colors.brown]     = 0x9196A1, -- 次级柔和中性灰字
+            [colors.white]     = 0xECEAE4, -- 柔和暖白主字
+            [colors.blue]      = 0x2C2822, -- 选中行暖铜暗底
+            [colors.green]     = 0x2A1F0B, -- 主按钮深古铜高对比字
+            [colors.lime]      = 0xD9B97A, -- 柔和拉丝黄铜金主强调色
+            [colors.cyan]      = 0x8CB9BF, -- 低饱和青灰点缀
+            [colors.lightBlue] = 0x707A8A, -- 柔和轮廓灰蓝
+            [colors.yellow]    = 0xE5CF9B, -- 柔和香槟金高亮
+            [colors.orange]    = 0xD49A6A, -- 柔和暖琥珀
+            [colors.red]       = 0xE07A7A, -- 柔和珊瑚红（仅超百增压/警告）
+            [colors.pink]      = 0xD89BA6, -- 柔和频谱峰值玫瑰粉
+            [colors.purple]    = 0xA698C4, -- 低饱和烟紫
+            [colors.magenta]   = 0xBDB2D4, -- 柔和淡紫
+        }
+    },
+    {
+        name = "Auto",
+        cn   = "随歌",
+        auto = true,
+        palette = {
+            [colors.black]     = 0x121316,
+            [colors.gray]      = 0x1C1E23,
+            [colors.lightGray] = 0x282B33,
+            [colors.brown]     = 0x9196A1,
+            [colors.white]     = 0xECEAE4,
+            [colors.blue]      = 0x2C2822,
+            [colors.green]     = 0x2A1F0B,
+            [colors.lime]      = 0xD9B97A,
+            [colors.cyan]      = 0x8CB9BF,
+            [colors.lightBlue] = 0x707A8A,
+            [colors.yellow]    = 0xE5CF9B,
+            [colors.orange]    = 0xD49A6A,
+            [colors.red]       = 0xE07A7A,
+            [colors.pink]      = 0xD89BA6,
+            [colors.purple]    = 0xA698C4,
+            [colors.magenta]   = 0xBDB2D4,
+        }
+    },
+    {
+        name = "Neon",
+        cn   = "霓虹黄铜",
+        colorful = true,
+        palette = {
+            [colors.black]     = 0x11151C, -- 经典深黑蓝底
             [colors.gray]      = 0x1B212C, -- 深灰蓝卡片容器
             [colors.lightGray] = 0x2A3343, -- 浮起胶囊 / 滑轨底槽
             [colors.brown]     = 0x8695AE, -- 次级冷灰蓝字
@@ -300,6 +346,9 @@ local state = {
     folders     = { "ALL" },
     folderCounts = {},
     folderFilter = "ALL",
+    folderFilterRecursive = false,
+    browsePath  = "",        -- 多级目录当前路径："" = 根目录，"歌手" = 歌手目录，"歌手/专辑" = 专辑目录
+    dirEntries  = {},        -- 当前目录层级的展示条目缓存
     listView    = "folders", -- "folders" (分类目录) | "songs" (曲目列表)
     folderPage  = 1,
     selectedIdx = 1,
@@ -329,45 +378,216 @@ local state = {
     draggingVol = false,
     dragVolBar  = nil,
     lastProgSync = 0,
-    waveStyle   = 1,    -- 1=经典柱状, 2=对称声波(Mirror), 3=极简浮光(Zen)
+    waveStyle   = 1,    -- 1=经典柱状, 2=对称声波(Mirror), 3=极简浮光(Zen), 4=实时示波(Scope)
     waveTapCnt  = 0,
     waveTapTime = 0,
     waveBadgeUntil = 0,
+    oscWave     = {},   -- 实时音频示波波形缓冲 (-1.0 .. 1.0)
     titleTapCnt = 0,
     titleTapTime = 0,
     eggMsg      = nil,
     eggUntil    = 0,
-    eggIdx      = 0
+    eggIdx      = 0,
+    -- v2.0 弹性频谱 / 节拍呼吸 / 0.5s 调色板渐变 / 滑动过渡状态
+    specVel     = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    peakHold    = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    beatPulse   = 0,
+    lastPalSong = "",
+    palFrom     = nil,
+    palCur      = nil,
+    palTarget   = nil,
+    palMorphStart = 0,
+    palMorphDur = 0.50,
+    palMorphing = false,
+    listSlide   = { active = false, start = 0, dur = 0.28, dir = 1, from = "folders", to = "folders" },
+    pocketSlide = { active = false, start = 0, dur = 0.28, dir = 1, from = "player", to = "player" },
+    animPhase   = 0
 }
 
-local function applyPalette(target)
+local ALL_CC_COLORS = {
+    colors.white, colors.orange, colors.magenta, colors.lightBlue,
+    colors.yellow, colors.lime, colors.pink, colors.gray,
+    colors.lightGray, colors.cyan, colors.purple, colors.blue,
+    colors.brown, colors.green, colors.red, colors.black
+}
+
+local function hashString(str)
+    local h = 5381
+    str = tostring(str or "Pixel")
+    for i = 1, #str do
+        h = (h * 33 + str:byte(i)) % 2147483647
+    end
+    return h
+end
+
+local function hexToRgb(hex)
+    hex = hex or 0
+    local r = math.floor(hex / 65536) % 256
+    local g = math.floor(hex / 256) % 256
+    local b = hex % 256
+    return r, g, b
+end
+
+local function rgbToHex(r, g, b)
+    r = math.max(0, math.min(255, math.floor(r + 0.5)))
+    g = math.max(0, math.min(255, math.floor(g + 0.5)))
+    b = math.max(0, math.min(255, math.floor(b + 0.5)))
+    return r * 65536 + g * 256 + b
+end
+
+local function hslToHex(h, s, l)
+    h = ((h % 360) + 360) % 360
+    s = s / 100
+    l = l / 100
+    local a = s * math.min(l, 1 - l)
+    local function f(n)
+        local k = (n + h / 30) % 12
+        return l - a * math.max(-1, math.min(k - 3, math.min(9 - k, 1)))
+    end
+    return rgbToHex(f(0) * 255, f(8) * 255, f(4) * 255)
+end
+
+-- 根据歌名确定性生成 Material 3 深色 16 色调色板（同一首歌永远同一套配色）
+local function buildSongPalette(title)
+    if not title or title == "" or title == "-" then
+        return THEMES[1].palette -- 待机时回归克制黄铜黑
+    end
+    local h = hashString(title)
+    local baseHue = h % 360
+    local tertHue = (baseHue + 48) % 360
+    local compHue = (baseHue + 180) % 360
+    return {
+        [colors.black]     = hslToHex(baseHue, 14, 7),
+        [colors.gray]      = hslToHex(baseHue, 15, 12),
+        [colors.lightGray] = hslToHex(baseHue, 16, 18),
+        [colors.brown]     = hslToHex(baseHue, 12, 60),
+        [colors.white]     = hslToHex(baseHue, 16, 92),
+        [colors.blue]      = hslToHex(baseHue, 24, 22),
+        [colors.green]     = hslToHex(baseHue, 48, 13),
+        [colors.lime]      = hslToHex(baseHue, 62, 74),
+        [colors.cyan]      = hslToHex(tertHue, 45, 68),
+        [colors.lightBlue] = hslToHex(baseHue, 22, 48),
+        [colors.yellow]    = hslToHex(baseHue, 58, 82),
+        [colors.orange]    = hslToHex(tertHue, 54, 65),
+        [colors.red]       = 0xE27272,
+        [colors.pink]      = hslToHex(compHue, 50, 76),
+        [colors.purple]    = hslToHex((baseHue + 280) % 360, 34, 68),
+        [colors.magenta]   = hslToHex((baseHue + 310) % 360, 38, 76),
+    }
+end
+
+local function getActiveTargetPalette()
+    local themeObj = THEMES[state.themeIdx] or THEMES[1]
+    if themeObj.auto then
+        local curSong = state.songs[state.playingIdx]
+        local title = (state.playing and (curSong and curSong.name or state.nowTitle)) or ""
+        return buildSongPalette(title)
+    end
+    return themeObj.palette
+end
+
+local function copyPalette(pal)
+    local out = {}
+    for _, col in ipairs(ALL_CC_COLORS) do
+        out[col] = pal[col] or 0
+    end
+    return out
+end
+
+local function pushPaletteToTarget(target, pal, beatBoost)
     if not target or not target.isColor or not target.isColor() then return end
     if not target.setPaletteColor then return end
-    local pal = THEMES[state.themeIdx].palette
-    for col, hex in pairs(pal) do
-        pcall(target.setPaletteColor, col, hex)
+    for _, col in ipairs(ALL_CC_COLORS) do
+        local hex = pal[col]
+        if hex then
+            if beatBoost and beatBoost > 0.005 and (col == colors.lime or col == colors.pink) then
+                local r, g, b = hexToRgb(hex)
+                local m = 1 + beatBoost * 0.14
+                hex = rgbToHex(r * m, g * m, b * m)
+            end
+            pcall(target.setPaletteColor, col, hex)
+        end
+    end
+end
+
+local function pushPaletteSynced(pal, beatBoost)
+    if not (monitor and CONFIG.MONITOR_ONLY) then
+        local tb = buffers and buffers["term"]
+        if tb and tb.win then pushPaletteToTarget(tb.win, pal, beatBoost) end
+        pushPaletteToTarget(term.current(), pal, beatBoost)
+    end
+    if monitor then
+        local mb = buffers and buffers["monitor"]
+        if mb and mb.win then pushPaletteToTarget(mb.win, pal, beatBoost) end
+        pushPaletteToTarget(monitor, pal, beatBoost)
+    end
+end
+
+local function applyPalette(target)
+    local pal = state.palCur or getActiveTargetPalette()
+    pushPaletteToTarget(target, pal, 0)
+    if buffers then
+        for _, b in pairs(buffers) do
+            if b and b.target == target and b.win then
+                pushPaletteToTarget(b.win, pal, 0)
+            end
+        end
     end
 end
 
 local function restorePalette(target)
     if not target or not target.isColor or not target.isColor() then return end
     if not target.setPaletteColor or not target.nativePaletteColor then return end
-    local allCols = {
-        colors.white, colors.orange, colors.magenta, colors.lightBlue,
-        colors.yellow, colors.lime, colors.pink, colors.gray,
-        colors.lightGray, colors.cyan, colors.purple, colors.blue,
-        colors.brown, colors.green, colors.red, colors.black
-    }
-    for _, col in ipairs(allCols) do
+    for _, col in ipairs(ALL_CC_COLORS) do
         pcall(function()
             target.setPaletteColor(col, target.nativePaletteColor(col))
         end)
     end
 end
 
+local function triggerPaletteMorph(instant)
+    local targetPal = getActiveTargetPalette()
+    if instant or not state.palCur then
+        state.palCur = copyPalette(targetPal)
+        state.palFrom = copyPalette(targetPal)
+        state.palTarget = copyPalette(targetPal)
+        state.palMorphing = false
+        applyPalette(term.current())
+        if monitor then applyPalette(monitor) end
+    else
+        state.palFrom = copyPalette(state.palCur)
+        state.palTarget = copyPalette(targetPal)
+        state.palMorphStart = os.clock()
+        state.palMorphing = true
+    end
+end
+
 local function applyAllPalettes()
-    applyPalette(term.current())
-    if monitor then applyPalette(monitor) end
+    triggerPaletteMorph(true)
+end
+
+local function stepPaletteAnim(nowClock)
+    local isLive = (state.playing and not state.paused)
+    local changed = false
+    if state.palMorphing and state.palFrom and state.palTarget then
+        local p = math.min(1, math.max(0, (nowClock - state.palMorphStart) / (state.palMorphDur or 0.50)))
+        local ease = 1 - ((1 - p) ^ 3)
+        state.palCur = state.palCur or {}
+        for _, col in ipairs(ALL_CC_COLORS) do
+            local r1, g1, b1 = hexToRgb(state.palFrom[col])
+            local r2, g2, b2 = hexToRgb(state.palTarget[col])
+            state.palCur[col] = rgbToHex(r1 + (r2 - r1) * ease, g1 + (g2 - g1) * ease, b1 + (b2 - b1) * ease)
+        end
+        if p >= 1 then state.palMorphing = false end
+        changed = true
+    end
+    local boost = isLive and (state.beatPulse or 0) or 0
+    local hadBoost = (state._lastBoost or 0) > 0.01
+    if changed or boost > 0.01 or hadBoost then
+        local pal = state.palCur or getActiveTargetPalette()
+        pushPaletteSynced(pal, (boost > 0.01) and boost or 0)
+        state._lastBoost = (boost > 0.01) and boost or 0
+    end
 end
 
 local function toNameSet(list)
@@ -439,11 +659,7 @@ local function scanPeripherals()
 
     if monitor then
         pcall(function()
-            monitor.setTextScale(1)
-            local w, h = monitor.getSize()
-            if w < 44 or h < 16 then
-                monitor.setTextScale(0.5)
-            end
+            monitor.setTextScale(0.5)
         end)
     end
 
@@ -549,6 +765,8 @@ local function rebuildFolders(resetView)
         state.listView = "songs"
     elseif resetView or not curValid then
         state.listView = "folders"
+        state.browsePath = ""
+        state.folderFilterRecursive = false
         state.folderPage = 1
     end
 end
@@ -749,16 +967,133 @@ local function loadSongs()
     if state.playingIdx > #state.songs then state.playingIdx = 1 end
 end
 
+local function folderLastSeg(f)
+    if not f or f == "" or f == "ALL" then return tr("All", "全部") end
+    if f == "Default" then return tr("Default", "默认") end
+    return f:match("([^/]+)$") or f
+end
+
+local function folderParentPath(p)
+    if not p or p == "" then return "" end
+    return p:match("^(.+)/[^/]+$") or ""
+end
+
 local function folderDisplayName(f)
     if not f or f == "ALL" then return tr("All", "全部") end
     if f == "Default" then return tr("Default", "默认") end
-    return f
+    return folderLastSeg(f)
+end
+
+local function isSongInFolderPath(songFolder, targetPath, recursive)
+    local sf = songFolder or "Default"
+    if not targetPath or targetPath == "ALL" or targetPath == "" then return true end
+    if sf == targetPath then return true end
+    if recursive and sf:sub(1, #targetPath + 1) == (targetPath .. "/") then return true end
+    return false
+end
+
+-- 构建任意层级目录（如 根目录 -> 歌手 -> 专辑）的子目录条目列表
+local function getBrowseEntries(bp)
+    bp = bp or ""
+    local subCounts = {}
+    local subHasChildren = {}
+    local subOrder = {}
+    local directCount = 0
+    local totalUnder = 0
+    local defaultCount = 0
+
+    local prefix = (bp ~= "") and (bp .. "/") or ""
+    local pLen = #prefix
+
+    for _, s in ipairs(state.songs) do
+        local sf = s.folder or "Default"
+        if bp == "" then
+            totalUnder = totalUnder + 1
+            if sf == "Default" then
+                defaultCount = defaultCount + 1
+            else
+                local slash = sf:find("/", 1, true)
+                local top = slash and sf:sub(1, slash - 1) or sf
+                if not subCounts[top] then
+                    subCounts[top] = 0
+                    table.insert(subOrder, top)
+                end
+                subCounts[top] = subCounts[top] + 1
+                if slash then subHasChildren[top] = true end
+            end
+        else
+            if sf == bp then
+                directCount = directCount + 1
+                totalUnder = totalUnder + 1
+            elseif sf:sub(1, pLen) == prefix then
+                totalUnder = totalUnder + 1
+                local rest = sf:sub(pLen + 1)
+                local slash = rest:find("/", 1, true)
+                local childSeg = slash and rest:sub(1, slash - 1) or rest
+                local childPath = bp .. "/" .. childSeg
+                if not subCounts[childPath] then
+                    subCounts[childPath] = 0
+                    table.insert(subOrder, childPath)
+                end
+                subCounts[childPath] = subCounts[childPath] + 1
+                if slash then subHasChildren[childPath] = true end
+            end
+        end
+    end
+
+    table.sort(subOrder, function(a, b) return a:lower() < b:lower() end)
+    local entries = {}
+    if bp == "" then
+        table.insert(entries, { kind = "all", path = "ALL", label = tr("All Tracks", "全部歌曲"), count = totalUnder, recursive = true })
+        for _, path in ipairs(subOrder) do
+            table.insert(entries, {
+                kind = subHasChildren[path] and "dir" or "leaf",
+                path = path,
+                label = folderLastSeg(path),
+                count = subCounts[path] or 0,
+                hasSub = subHasChildren[path] == true,
+            })
+        end
+        if defaultCount > 0 and #subOrder > 0 then
+            table.insert(entries, { kind = "leaf", path = "Default", label = tr("Default", "默认"), count = defaultCount, hasSub = false })
+        end
+    else
+        if #subOrder > 0 and totalUnder > 0 then
+            table.insert(entries, {
+                kind = "all_here",
+                path = bp,
+                label = tr("All: ", "全部 · ") .. folderLastSeg(bp),
+                count = totalUnder,
+                recursive = true,
+            })
+        end
+        for _, path in ipairs(subOrder) do
+            table.insert(entries, {
+                kind = subHasChildren[path] and "dir" or "leaf",
+                path = path,
+                label = folderLastSeg(path),
+                count = subCounts[path] or 0,
+                hasSub = subHasChildren[path] == true,
+            })
+        end
+        if directCount > 0 and #subOrder > 0 then
+            table.insert(entries, {
+                kind = "direct_here",
+                path = bp,
+                label = tr("Singles", "单曲/直属"),
+                count = directCount,
+                recursive = false,
+            })
+        end
+    end
+    state.dirEntries = entries
+    return entries
 end
 
 local function getVisibleSongIndices()
     local vis = {}
     for i, s in ipairs(state.songs) do
-        if state.folderFilter == "ALL" or (s.folder or "Default") == state.folderFilter then
+        if state.folderFilter == "ALL" or isSongInFolderPath(s.folder, state.folderFilter, state.folderFilterRecursive) then
             table.insert(vis, i)
         end
     end
@@ -782,64 +1117,236 @@ if role == "host" then
     loadSongs()
 end
 
+-- 真实 16 频段 Goertzel 频域分析引擎（55Hz 超低音 ~ 11.2kHz 高频镲片）
+-- 低中频(1..6) 8x 抗混叠降采样 (fs=6000Hz, N=192, Δf=31.25Hz) 精准分离底鼓与贝斯
+-- 中高频(7..16) 2x 降采样 (fs=24000Hz, N=160, 6.7ms 瞬态窗) 捕捉军鼓、人声与高频细节
+local GZ_N_LOW = 192
+local GZ_N_HI  = 160
+local GZ_HANN_LOW, GZ_HANN_HI = {}, {}
+for i = 1, GZ_N_LOW do
+    GZ_HANN_LOW[i] = 0.5 * (1 - math.cos(2 * math.pi * (i - 1) / (GZ_N_LOW - 1)))
+end
+for i = 1, GZ_N_HI do
+    GZ_HANN_HI[i] = 0.5 * (1 - math.cos(2 * math.pi * (i - 1) / (GZ_N_HI - 1)))
+end
+
+local GZ_BANDS = {
+    { f = 55,    low = true,  gain = 0.90 },
+    { f = 85,    low = true,  gain = 0.95 },
+    { f = 130,   low = true,  gain = 1.05 },
+    { f = 200,   low = true,  gain = 1.15 },
+    { f = 310,   low = true,  gain = 1.25 },
+    { f = 480,   low = true,  gain = 1.38 },
+    { f = 720,   low = false, gain = 1.50 },
+    { f = 1050,  low = false, gain = 1.65 },
+    { f = 1500,  low = false, gain = 1.85 },
+    { f = 2100,  low = false, gain = 2.05 },
+    { f = 2900,  low = false, gain = 2.30 },
+    { f = 4000,  low = false, gain = 2.55 },
+    { f = 5400,  low = false, gain = 2.85 },
+    { f = 7200,  low = false, gain = 3.15 },
+    { f = 9200,  low = false, gain = 3.45 },
+    { f = 11200, low = false, gain = 3.80 },
+}
+for _, bd in ipairs(GZ_BANDS) do
+    local fs = bd.low and 6000 or 24000
+    bd.coeff = 2 * math.cos(2 * math.pi * bd.f / fs)
+end
+
+local activeVizBuf = nil
+local specAgcPeak = 18.0
+local prevBassEnergy = 0
+
 local function clearSpectrum()
+    activeVizBuf = nil
+    specAgcPeak = 18.0
+    prevBassEnergy = 0
     for i = 1, #state.spectrum do
         state.spectrum[i] = 0
+        state.specVel[i] = 0
         state.peaks[i] = 0
+        state.peakHold[i] = 0
+    end
+    state.beatPulse = 0
+    for i = 1, 64 do
+        state.oscWave[i] = 0
     end
 end
 
 local function updateSpectrumFromPCM(buffer, sliceIdx, sliceTotal)
     local n = #buffer
     local bars = #state.spectrum
-    if n < bars then return end
+    if n < 64 then return end
     local sTotal = math.max(1, sliceTotal or 1)
     local sIdx = math.max(1, math.min(sTotal, sliceIdx or 1))
     local sliceLen = math.floor(n / sTotal)
     local baseStart = (sIdx - 1) * sliceLen + 1
     local baseEnd = (sIdx == sTotal) and n or (baseStart + sliceLen - 1)
     local span = baseEnd - baseStart + 1
-    if span < bars then
+    if span < 64 then
         baseStart, baseEnd, span = 1, n, n
     end
 
-    state.wavePhase = state.wavePhase + 1
-    local seg = math.floor(span / bars)
+    local midPt = baseStart + math.floor(span * 0.5)
+
+    -- 1) 提取低频窗口（8x 降采样 + 4 点均值低通抗混叠，加 Hann 窗）
+    local lowSpan = GZ_N_LOW * 8
+    local lowStart = math.max(1, math.min(n - lowSpan + 1, midPt - math.floor(lowSpan * 0.5)))
+    local xLow = {}
+    local nLow = 0
+    local lowDc = 0
+    for i = 1, GZ_N_LOW do
+        local p = lowStart + (i - 1) * 8
+        if p + 3 > n then break end
+        local v = ((buffer[p] or 0) + (buffer[p + 1] or 0) + (buffer[p + 2] or 0) + (buffer[p + 3] or 0)) * 0.25
+        lowDc = lowDc + v
+        xLow[i] = v
+        nLow = i
+    end
+    if nLow > 0 then
+        lowDc = lowDc / nLow
+        for i = 1, nLow do xLow[i] = (xLow[i] - lowDc) * GZ_HANN_LOW[i] end
+    end
+
+    -- 2) 提取中高频窗口（2x 降采样，加 Hann 窗）
+    local hiSpan = GZ_N_HI * 2
+    local hiStart = math.max(1, math.min(n - hiSpan + 1, midPt - math.floor(hiSpan * 0.5)))
+    local xHi = {}
+    local nHi = 0
+    local hiDc = 0
+    for i = 1, GZ_N_HI do
+        local p = hiStart + (i - 1) * 2
+        if p > n then break end
+        local v = buffer[p] or 0
+        hiDc = hiDc + v
+        xHi[i] = v
+        nHi = i
+    end
+    if nHi > 0 then
+        hiDc = hiDc / nHi
+        for i = 1, nHi do xHi[i] = (xHi[i] - hiDc) * GZ_HANN_HI[i] end
+    end
+
+    -- 3) 逐频段 Goertzel 能量计算（无任何假正弦波）
+    local rawMags = {}
+    local frameMax = 0
+    local sqrt = math.sqrt
     for b = 1, bars do
-        local startI = baseStart + (b - 1) * seg
-        local endI = math.min(baseEnd, startI + seg - 1)
-        local step = math.max(1, math.floor((endI - startI) / 48))
-        local sum = 0
-        local cnt = 0
-        for i = startI, endI, step do
-            sum = sum + math.abs(buffer[i] or 0)
-            cnt = cnt + 1
+        local bd = GZ_BANDS[b]
+        local arr = bd.low and xLow or xHi
+        local cnt = bd.low and nLow or nHi
+        local mag = 0
+        if cnt >= 16 then
+            local c = bd.coeff
+            local s1, s2 = 0, 0
+            for i = 1, cnt do
+                local s0 = arr[i] + c * s1 - s2
+                s2 = s1
+                s1 = s0
+            end
+            local power = s1 * s1 + s2 * s2 - c * s1 * s2
+            if power < 0 then power = 0 end
+            mag = (sqrt(power) / (cnt * 0.5)) * bd.gain
         end
-        local avg = cnt > 0 and (sum / cnt) or 0
-        local raw = math.min(1, avg / 40)
-        local level = math.min(1, (raw ^ 0.76) * (0.88 + 0.12 * math.sin(state.wavePhase * 0.65 + b * 0.7)))
-        state.spectrum[b] = state.spectrum[b] * 0.42 + level * 0.58
-        if state.spectrum[b] >= state.peaks[b] then
-            state.peaks[b] = state.spectrum[b]
+        rawMags[b] = mag
+        if mag > frameMax then frameMax = mag end
+    end
+
+    -- 自适应 AGC 归一化：爆音不顶死、轻音乐也有层次
+    if frameMax > specAgcPeak then
+        specAgcPeak = specAgcPeak * 0.45 + frameMax * 0.55
+    else
+        specAgcPeak = math.max(14.0, specAgcPeak * 0.965 + frameMax * 0.035)
+    end
+
+    local bassNow = 0
+    for b = 1, bars do
+        local norm = rawMags[b] / specAgcPeak
+        -- 去底噪门限 + 对数压缩，让鼓点和细节都干脆利落
+        if norm < 0.03 then norm = 0 end
+        local level = math.min(1.0, math.log(1 + norm * 7.5) / math.log(8.5))
+        if b <= 3 then bassNow = bassNow + level end
+
+        -- 快起慢落包络：鼓点瞬间顶起，回落平滑有重力感
+        local cur = state.spectrum[b] or 0
+        if level >= cur then
+            cur = cur + (level - cur) * 0.84
         else
-            state.peaks[b] = math.max(state.spectrum[b], state.peaks[b] - 0.07)
+            cur = cur * 0.68 + level * 0.32
         end
+        if cur < 0.015 then cur = 0 end
+        state.spectrum[b] = cur
+
+        if cur >= (state.peaks[b] or 0) then
+            state.peaks[b] = cur
+            state.peakHold[b] = 3
+        else
+            local hold = (state.peakHold[b] or 0)
+            if hold > 0 then
+                state.peakHold[b] = hold - 1
+            else
+                state.peaks[b] = math.max(cur, (state.peaks[b] or 0) - 0.055)
+            end
+        end
+    end
+
+    -- 鼓点瞬态检测（基于低频突增斜率 + 低频能量）
+    local bassAvg = bassNow / 3
+    local bassFlux = math.max(0, bassAvg - prevBassEnergy)
+    prevBassEnergy = prevBassEnergy * 0.55 + bassAvg * 0.45
+    state.beatPulse = math.max(state.beatPulse * 0.58, math.min(1.0, bassFlux * 2.6 + math.max(0, bassAvg - 0.35) * 0.9))
+
+    -- 实时提取当前切片的示波波形（64 点直接跟随 PCM 波形起伏）
+    local oscN = 64
+    local oscStep = math.max(1, math.floor(span / oscN))
+    for k = 1, oscN do
+        local idx = baseStart + (k - 1) * oscStep
+        if idx > baseEnd then idx = baseEnd end
+        local peakS = 0
+        local winEnd = math.min(baseEnd, idx + math.max(1, math.floor(oscStep * 0.5)))
+        for j = idx, winEnd, math.max(1, math.floor((winEnd - idx) / 4)) do
+            local sv = buffer[j] or 0
+            if math.abs(sv) > math.abs(peakS) then peakS = sv end
+        end
+        local norm = math.max(-1, math.min(1, peakS / 52))
+        local boosted = (norm >= 0 and 1 or -1) * (math.abs(norm) ^ 0.75)
+        state.oscWave[k] = (state.oscWave[k] or 0) * 0.22 + boosted * 0.78
     end
 end
 
 -- ============================================================
--- [6. Material You (Pixel Android) 双缓冲渲染引擎]
+-- [6. Pixel Music 2.0 — 2×3 子像素渲染引擎 + term.blit 脏行刷新]
 -- ============================================================
+local BLIT_CHAR = {
+    [colors.white]     = "0",
+    [colors.orange]    = "1",
+    [colors.magenta]   = "2",
+    [colors.lightBlue] = "3",
+    [colors.yellow]    = "4",
+    [colors.lime]      = "5",
+    [colors.pink]      = "6",
+    [colors.gray]      = "7",
+    [colors.lightGray] = "8",
+    [colors.cyan]      = "9",
+    [colors.purple]    = "a",
+    [colors.blue]      = "b",
+    [colors.brown]     = "c",
+    [colors.green]     = "d",
+    [colors.red]       = "e",
+    [colors.black]     = "f",
+}
+
 local function getBuffer(key, target)
     local parent = (key == "term") and term.current() or target
     local w, h = parent.getSize()
     local b = buffers[key]
     if not b or b.target ~= parent or b.w ~= w or b.h ~= h then
         local win = window.create(parent, 1, 1, w, h, false)
-        b = { target = parent, win = win, w = w, h = h }
+        pushPaletteToTarget(win, state.palCur or getActiveTargetPalette(), 0)
+        b = { target = parent, win = win, w = w, h = h, prevCh = {}, prevFg = {}, prevBg = {}, prevTxt = {} }
         buffers[key] = b
     end
-    return b.win, w, h
+    return b.win, w, h, b
 end
 
 local function fillRect(win, x, y, w, h, bg)
@@ -861,175 +1368,767 @@ local function drawText(win, x, y, txt, fg, bg, maxW)
     win.write(s)
 end
 
--- Material 3 胶囊按钮（支持 1 行胶囊或 3 行大号 FAB）
-local function drawPill(win, btnList, id, x, y, w, label, bg, fg, h)
-    h = h or 1
-    if w <= 0 or h <= 0 then return end
-    fillRect(win, x, y, w, h, bg)
-    local textY = y + math.floor((h - 1) / 2)
-    local clipped = utf8Truncate(label, w)
-    local visW = utf8Width(clipped)
-    local lp = math.floor(math.max(0, w - visW) / 2)
-    win.setCursorPos(x + lp, textY)
-    win.setBackgroundColor(bg)
-    win.setTextColor(fg)
-    win.write(clipped)
-    if btnList and id then
-        table.insert(btnList, { id = id, x1 = x, y1 = y, x2 = x + w - 1, y2 = y + h - 1 })
+-- UTF-8 滚动跑马灯（长歌名左右平滑循环滚动，不再硬截断）
+local function marqueeText(str, maxCols, tSec)
+    str = tostring(str or "")
+    if maxCols <= 0 then return "" end
+    if utf8Width(str) <= maxCols then return str end
+    local padded = str .. "   \7   "
+    local chars = {}
+    local i = 1
+    while i <= #padded do
+        local b = padded:byte(i)
+        local step = (b < 128) and 1 or ((b < 224) and 2 or ((b < 240) and 3 or 4))
+        chars[#chars + 1] = padded:sub(i, i + step - 1)
+        i = i + step
+    end
+    local n = #chars
+    if n == 0 then return "" end
+    local shift = math.floor((tSec or 0) * 2.2) % n
+    local out = {}
+    local used = 0
+    for k = 0, n - 1 do
+        local ch = chars[((shift + k) % n) + 1]
+        local cw = (ch:byte(1) < 128) and 1 or (CONFIG.CN_CHAR_WIDTH or 2)
+        if used + cw > maxCols then break end
+        out[#out + 1] = ch
+        used = used + cw
+    end
+    return table.concat(out)
+end
+
+local function getClockStr()
+    if os.date then
+        local ok, s = pcall(os.date, "%H:%M")
+        if ok and s then return s end
+    end
+    local ok, s = pcall(textutils.formatTime, os.time(), true)
+    if ok and s then
+        if #s == 4 then s = "0" .. s end
+        return s
+    end
+    return "00:00"
+end
+
+-- ============================================================
+-- 2×3 子像素离屏帧缓冲（严格 \128-\159 编码 + term.blit 脏行刷新）
+-- ============================================================
+-- 抗光影反色 3×7 像素大数字（第3行与第6行中列恒为0，保证任何 2×3 字符格的右下角 p6 永不被亮色占用，全字发光均匀！）
+local BIG_DIGITS = {
+    ["0"] = { "111", "101", "101", "101", "101", "101", "111" },
+    ["1"] = { "001", "001", "001", "001", "001", "001", "001" },
+    ["2"] = { "111", "001", "001", "111", "100", "100", "111" },
+    ["3"] = { "111", "001", "001", "111", "001", "001", "111" },
+    ["4"] = { "101", "101", "101", "111", "001", "001", "001" },
+    ["5"] = { "111", "100", "100", "111", "001", "001", "111" },
+    ["6"] = { "111", "100", "100", "111", "101", "101", "111" },
+    ["7"] = { "111", "001", "001", "001", "001", "001", "001" },
+    ["8"] = { "111", "101", "101", "111", "101", "101", "111" },
+    ["9"] = { "111", "101", "101", "111", "001", "001", "111" },
+    [":"] = { "0",   "0",   "1",   "0",   "1",   "0",   "0"   },
+    ["-"] = { "000", "000", "000", "111", "000", "000", "000" },
+}
+
+local PixelCanvas = {}
+PixelCanvas.__index = PixelCanvas
+
+function PixelCanvas.new(cols, rows)
+    local self = setmetatable({}, PixelCanvas)
+    self.cols = cols
+    self.rows = rows
+    self.pw = cols * 2
+    self.ph = rows * 3
+    self.px = {}
+    self.txtRows = {}
+    self.clip = nil
+    self:clear(colors.black)
+    return self
+end
+
+function PixelCanvas:clear(col)
+    local n = self.pw * self.ph
+    local px = self.px
+    for i = 1, n do px[i] = col end
+    self.txtRows = {}
+    self.clip = nil
+end
+
+function PixelCanvas:setClip(c1, r1, c2, r2)
+    self.clip = {
+        c1 = c1, r1 = r1, c2 = c2, r2 = r2,
+        px1 = (c1 - 1) * 2 + 1, py1 = (r1 - 1) * 3 + 1,
+        px2 = c2 * 2, py2 = r2 * 3
+    }
+end
+
+function PixelCanvas:clearClip()
+    self.clip = nil
+end
+
+function PixelCanvas:setPx(x, y, col)
+    x = math.floor(x + 0.5)
+    y = math.floor(y + 0.5)
+    if x < 1 or x > self.pw or y < 1 or y > self.ph then return end
+    local cl = self.clip
+    if cl and (x < cl.px1 or x > cl.px2 or y < cl.py1 or y > cl.py2) then return end
+    self.px[(y - 1) * self.pw + x] = col
+end
+
+-- 抗光影反色像素点：自动避开 2×3 字符格右下角 p6 位（x%2==0 且 y%3==0），保证亮色 100% 走自发光前景
+function PixelCanvas:setPxEmissive(x, y, col)
+    x = math.floor(x + 0.5)
+    y = math.floor(y + 0.5)
+    if x % 2 == 0 and y % 3 == 0 then return end
+    if x < 1 or x > self.pw or y < 1 or y > self.ph then return end
+    local cl = self.clip
+    if cl and (x < cl.px1 or x > cl.px2 or y < cl.py1 or y > cl.py2) then return end
+    self.px[(y - 1) * self.pw + x] = col
+end
+
+-- 真正 2×3 圆角卡片（四边与四角严格 2 色/格且零 p6 碰撞，光影下圆角线条亮度 100% 均匀！）
+function PixelCanvas:drawRoundCard(xCol, yRow, wCols, hRows, fillCol, borderCol)
+    if wCols < 3 or hRows < 2 then return end
+    local x1 = (xCol - 1) * 2 + 1
+    local y1 = (yRow - 1) * 3 + 1
+    local x2 = (xCol + wCols - 1) * 2 - 1  -- 落在末列 dx=0，绝不碰 p6
+    local y2 = (yRow + hRows - 1) * 3 - 2  -- 落在末行 dy=0，绝不碰 p6
+    self:fillPxRect(x1, y1, x2 - x1, y2 - y1, fillCol)
+    local bdr = borderCol or colors.lightGray
+    -- 上下圆角横边（跳过四角顶点形成 1px 圆弧倒角）
+    for pxx = x1 + 1, x2 - 1 do
+        self:setPx(pxx, y1, bdr)
+        self:setPx(pxx, y2, bdr)
+    end
+    -- 左右圆角竖边（dx=0，恒定走自发光前景）
+    for py = y1 + 1, y2 - 1 do
+        self:setPx(x1, py, bdr)
+        self:setPx(x2, py, bdr)
     end
 end
 
--- Material You 柔和莫奈渐变 EQ 频谱（隐藏彩蛋：连点频谱 3 次或按 G 切换 经典 / 对称声波 / 极简浮光）
-local function drawMaterialWave(win, x, y, w, h, bgCol, btnList)
-    if h <= 0 or w <= 0 then return end
-    bgCol = bgCol or colors.gray
-    fillRect(win, x, y, w, h, bgCol)
+function PixelCanvas:fillPxRect(x, y, w, h, col)
+    local x1 = math.max(1, math.floor(x))
+    local y1 = math.max(1, math.floor(y))
+    local x2 = math.min(self.pw, math.floor(x + w - 1))
+    local y2 = math.min(self.ph, math.floor(y + h - 1))
+    local cl = self.clip
+    if cl then
+        x1 = math.max(x1, cl.px1)
+        y1 = math.max(y1, cl.py1)
+        x2 = math.min(x2, cl.px2)
+        y2 = math.min(y2, cl.py2)
+    end
+    if x2 < x1 or y2 < y1 then return end
+    local px = self.px
+    local pw = self.pw
+    for py = y1, y2 do
+        local off = (py - 1) * pw
+        for pxx = x1, x2 do
+            px[off + pxx] = col
+        end
+    end
+end
 
-    local totalBars = #state.spectrum
-    local barCount = math.min(totalBars, math.max(4, math.floor(w / 2)))
-    local stepW = math.max(1, math.floor(w / barCount))
-    local drawW = (stepW >= 2) and (stepW - 1) or 1
-    local startX = x + math.floor((w - (barCount * stepW - (stepW >= 2 and 1 or 0))) / 2)
-    local peakCol = colors.pink
-    local style = state.waveStyle or 1
-
-    if style == 2 then
-        -- 彩蛋模式 2：对称居中声波 (Mirror Analyzer)
-        local midY = y + math.floor((h - 1) / 2)
-        local halfH = math.max(1, math.floor(h / 2))
-        for b = 1, barCount do
-            local srcIdx = math.min(totalBars, math.floor((b - 1) * totalBars / barCount) + 1)
-            local level = state.spectrum[srcIdx] or 0
-            local peak  = state.peaks[srcIdx] or 0
-            local bx = startX + (b - 1) * stepW
-            local span = math.floor(level * halfH + 0.35)
-            drawText(win, bx, midY, string.rep("\140", drawW), colors.lightGray, bgCol)
-            for d = 0, span do
-                local col = (d / halfH > 0.65) and colors.lime
-                    or ((d / halfH > 0.3) and colors.cyan or colors.blue)
-                if midY - d >= y then fillRect(win, bx, midY - d, drawW, 1, col) end
-                if midY + d <= y + h - 1 then fillRect(win, bx, midY + d, drawW, 1, col) end
+function PixelCanvas:fillRoundRect(x, y, w, h, r, col)
+    local x1 = math.floor(x)
+    local y1 = math.floor(y)
+    local x2 = math.floor(x + w - 1)
+    local y2 = math.floor(y + h - 1)
+    if x2 < x1 or y2 < y1 then return end
+    local r2 = r * r + 0.5
+    for py = y1, y2 do
+        for pxx = x1, x2 do
+            local skip = false
+            if r >= 2 then
+                local dx = (pxx < x1 + r) and (x1 + r - pxx) or ((pxx > x2 - r) and (pxx - (x2 - r)) or 0)
+                local dy = (py < y1 + r) and (y1 + r - py) or ((py > y2 - r) and (py - (y2 - r)) or 0)
+                if dx > 0 and dy > 0 and (dx * dx + dy * dy) > r2 then skip = true end
+            elseif r == 1 then
+                if (pxx == x1 or pxx == x2) and (py == y1 or py == y2) then skip = true end
             end
-            local pd = math.min(halfH, math.floor(peak * halfH + 0.5))
-            if pd > span and peak > 0.08 then
-                if midY - pd >= y then drawText(win, bx, midY - pd, string.rep("\140", drawW), peakCol, bgCol) end
-                if midY + pd <= y + h - 1 then drawText(win, bx, midY + pd, string.rep("\140", drawW), peakCol, bgCol) end
+            if not skip then self:setPx(pxx, py, col) end
+        end
+    end
+end
+
+function PixelCanvas:fillCircle(cx, cy, r, col)
+    local r2 = r * r
+    local y1 = math.floor(cy - r)
+    local y2 = math.ceil(cy + r)
+    local x1 = math.floor(cx - r)
+    local x2 = math.ceil(cx + r)
+    for py = y1, y2 do
+        local dy = py - cy
+        for pxx = x1, x2 do
+            local dx = pxx - cx
+            if dx * dx + dy * dy <= r2 then
+                self:setPx(pxx, py, col)
             end
         end
-    elseif style == 3 then
-        -- 彩蛋模式 3：极简浮光点阵 (Zen Minimal)
-        for b = 1, barCount do
-            local srcIdx = math.min(totalBars, math.floor((b - 1) * totalBars / barCount) + 1)
-            local level = state.spectrum[srcIdx] or 0
-            local peak  = state.peaks[srcIdx] or 0
-            local bx = startX + (b - 1) * stepW
-            drawText(win, bx, y + h - 1, string.rep("\140", drawW), colors.gray, bgCol)
-            local ly = y + h - math.max(1, math.min(h, math.floor(level * h + 0.5)))
-            local py = y + h - math.max(1, math.min(h, math.floor(peak * h + 0.5)))
-            if level > 0.05 then
-                drawText(win, bx, ly, string.rep("\7", drawW), colors.cyan, bgCol)
+    end
+end
+
+function PixelCanvas:drawLinePx(x0, y0, x1, y1, col)
+    x0 = math.floor(x0 + 0.5); y0 = math.floor(y0 + 0.5)
+    x1 = math.floor(x1 + 0.5); y1 = math.floor(y1 + 0.5)
+    local dx = math.abs(x1 - x0)
+    local dy = math.abs(y1 - y0)
+    local sx = (x0 < x1) and 1 or -1
+    local sy = (y0 < y1) and 1 or -1
+    local err = dx - dy
+    while true do
+        self:setPx(x0, y0, col)
+        if x0 == x1 and y0 == y1 then break end
+        local e2 = 2 * err
+        if e2 > -dy then err = err - dy; x0 = x0 + sx end
+        if e2 < dx then err = err + dx; y0 = y0 + sy end
+    end
+end
+
+function PixelCanvas:drawBigDigits(px, py, str, col)
+    -- 强制对齐到奇数列与行首 (dy=0)，确保每个数字严格避开 2×3 字符格的 p6 位
+    local cx = math.floor(px)
+    if cx % 2 == 0 then cx = cx + 1 end
+    local sy = math.floor((py - 1) / 3) * 3 + 1
+    str = tostring(str or "")
+    for i = 1, #str do
+        local ch = str:sub(i, i)
+        local g = BIG_DIGITS[ch]
+        if not g then
+            cx = cx + 2
+        else
+            local gw = #g[1]
+            local gh = #g
+            for r = 1, gh do
+                local rowStr = g[r]
+                for c = 1, gw do
+                    if rowStr:sub(c, c) == "1" then
+                        self:setPx(cx + c - 1, sy + r - 1, col)
+                    end
+                end
             end
-            if peak > 0.08 then
-                drawText(win, bx, py, string.rep("\140", drawW), peakCol, bgCol)
+            -- 步进保持偶数（3+1=4 或 1+1=2），使下一个数字依然严格对齐奇数列
+            cx = cx + gw + 1
+        end
+    end
+end
+
+-- 文字叠加层（兼容 CC: Tweaked Unicode Support 中文全角字，不会与子像素错位）
+function PixelCanvas:drawText(col, row, str, fg, bg, maxW)
+    col = math.floor(col)
+    row = math.floor(row)
+    if row < 1 or row > self.rows then return end
+    local cl = self.clip
+    if cl and (row < cl.r1 or row > cl.r2) then return end
+    local s = maxW and utf8Truncate(str, maxW) or tostring(str or "")
+    if s == "" then return end
+    if cl then
+        -- 水平裁剪：滑出右边界直接截断，滑出左边界则跳过前导字符
+        if col > cl.c2 then return end
+        local leftSkip = cl.c1 - col
+        if leftSkip > 0 then
+            local i, skipped = 1, 0
+            while i <= #s and skipped < leftSkip do
+                local b = s:byte(i)
+                local step = (b < 128) and 1 or ((b < 224) and 2 or ((b < 240) and 3 or 4))
+                local cw = (b < 128) and 1 or (CONFIG.CN_CHAR_WIDTH or 2)
+                skipped = skipped + cw
+                i = i + step
+            end
+            s = s:sub(i)
+            col = col + skipped
+        end
+        local avail = cl.c2 - col + 1
+        if avail <= 0 or s == "" then return end
+        s = utf8Truncate(s, avail)
+        if s == "" then return end
+    end
+    local list = self.txtRows[row]
+    if not list then
+        list = {}
+        self.txtRows[row] = list
+    end
+    list[#list + 1] = { x = col, s = s, fg = fg or colors.white, bg = bg }
+end
+
+-- 将 2×3 子像素缓冲压缩为 CC \128..\159 字符并用 term.blit 脏行刷新写出
+function PixelCanvas:flush(win, cache)
+    local cols, rows = self.cols, self.rows
+    local pw = self.pw
+    local px = self.px
+    local blitMap = BLIT_CHAR
+    local schar = string.char
+    local tconcat = table.concat
+
+    for r = 1, rows do
+        local chArr, fgArr, bgArr = {}, {}, {}
+        local baseY = (r - 1) * 3
+        local rowOff0 = baseY * pw
+        local rowOff1 = (baseY + 1) * pw
+        local rowOff2 = (baseY + 2) * pw
+
+        for c = 1, cols do
+            local bx = (c - 1) * 2 + 1
+            local p1 = px[rowOff0 + bx]
+            local p2 = px[rowOff0 + bx + 1]
+            local p3 = px[rowOff1 + bx]
+            local p4 = px[rowOff1 + bx + 1]
+            local p5 = px[rowOff2 + bx]
+            local p6 = px[rowOff2 + bx + 1]
+
+            if p1 == p2 and p1 == p3 and p1 == p4 and p1 == p5 and p1 == p6 then
+                chArr[c] = " "
+                local bch = blitMap[p1] or "f"
+                fgArr[c] = bch
+                bgArr[c] = bch
+            else
+                -- 严格遵守 CC 单字符格最多 2 色，且第 6 位（右下）固定为背景色
+                local bgCol = p6
+                local fgCol = nil
+                -- 统计除 bgCol 外出现最多的颜色作为 fgCol
+                local counts = nil
+                local bestCnt = 0
+                local pts = { p1, p2, p3, p4, p5 }
+                for k = 1, 5 do
+                    local col = pts[k]
+                    if col ~= bgCol then
+                        if not fgCol then
+                            fgCol = col
+                            bestCnt = 1
+                        elseif col == fgCol then
+                            bestCnt = bestCnt + 1
+                        else
+                            if not counts then
+                                counts = { [fgCol] = bestCnt }
+                            end
+                            local nc = (counts[col] or 0) + 1
+                            counts[col] = nc
+                            if nc > bestCnt then
+                                bestCnt = nc
+                                fgCol = col
+                            end
+                        end
+                    end
+                end
+                if not fgCol then fgCol = bgCol end
+                local mask = 0
+                if p1 ~= bgCol then mask = mask + 1 end
+                if p2 ~= bgCol then mask = mask + 2 end
+                if p3 ~= bgCol then mask = mask + 4 end
+                if p4 ~= bgCol then mask = mask + 8 end
+                if p5 ~= bgCol then mask = mask + 16 end
+                chArr[c] = schar(128 + mask)
+                fgArr[c] = blitMap[fgCol] or "0"
+                bgArr[c] = blitMap[bgCol] or "f"
+            end
+        end
+
+        local chStr = tconcat(chArr)
+        local fgStr = tconcat(fgArr)
+        local bgStr = tconcat(bgArr)
+
+        local tList = self.txtRows[r]
+        local txtSig = ""
+        if tList then
+            local parts = {}
+            for k = 1, #tList do
+                local it = tList[k]
+                parts[k] = it.x .. ":" .. it.s .. ":" .. (it.fg or 0) .. ":" .. (it.bg or 0)
+            end
+            txtSig = tconcat(parts, "|")
+        end
+
+        if (not cache)
+            or cache.prevCh[r] ~= chStr
+            or cache.prevFg[r] ~= fgStr
+            or cache.prevBg[r] ~= bgStr
+            or cache.prevTxt[r] ~= txtSig
+        then
+            win.setCursorPos(1, r)
+            win.blit(chStr, fgStr, bgStr)
+            if tList then
+                for k = 1, #tList do
+                    local it = tList[k]
+                    win.setCursorPos(it.x, r)
+                    win.setTextColor(it.fg)
+                    if it.bg then
+                        win.setBackgroundColor(it.bg)
+                    else
+                        local sampleBg = px[rowOff2 + (it.x - 1) * 2 + 2] or colors.black
+                        win.setBackgroundColor(sampleBg)
+                    end
+                    win.write(it.s)
+                end
+            end
+            if cache then
+                cache.prevCh[r] = chStr
+                cache.prevFg[r] = fgStr
+                cache.prevBg[r] = bgStr
+                cache.prevTxt[r] = txtSig
+            end
+        end
+    end
+end
+
+-- ============================================================
+-- 5 套确定性生成像素封面（100% 抗光影自发光前景绘制，每首歌唯一且每次一致）
+-- ============================================================
+local function drawAlbumArt(cv, px, py, pw, ph, songName, playing, phase, beatPulse)
+    local h = hashString(songName or "Pixel")
+    local pattern = h % 5
+    local colA = (math.floor(h / 5) % 2 == 0) and colors.lime or colors.cyan
+    local colB = (colA == colors.lime) and colors.cyan or colors.lime
+
+    -- 纯黑画布底 + 细圆角描边
+    cv:fillPxRect(px, py, pw, ph, colors.black)
+    local fx2 = px + pw - 2
+    local fy2 = py + ph - 3
+    if fx2 > px + 2 and fy2 > py + 2 then
+        for x = px + 1, fx2 - 1 do
+            cv:setPxEmissive(x, py, colors.lightGray)
+            cv:setPxEmissive(x, fy2, colors.lightGray)
+        end
+        for y = py + 1, fy2 - 1 do
+            cv:setPxEmissive(px, y, colors.lightGray)
+            cv:setPxEmissive(fx2, y, colors.lightGray)
+        end
+    end
+
+    local ix, iy = px + 2, py + 2
+    local iw, ih = math.max(4, pw - 5), math.max(4, ph - 5)
+    local cx = ix + math.floor(iw / 2)
+    local cy = iy + math.floor(ih / 2)
+    local rad = math.max(2, math.floor(math.min(iw, ih) / 2))
+
+    if pattern == 0 then
+        -- 风格 0：旋转黑胶唱片（同心圆纹 + 主色唱心 + 随播放旋转的高光点）
+        for deg = 0, 345, 15 do
+            local a = deg * math.pi / 180
+            cv:setPxEmissive(cx + math.cos(a) * rad, cy + math.sin(a) * rad, colors.lightGray)
+            if rad >= 4 then
+                cv:setPxEmissive(cx + math.cos(a) * (rad - 2), cy + math.sin(a) * (rad - 2), colA)
+            end
+        end
+        cv:setPxEmissive(cx, cy, colB)
+        local ang = playing and (phase * 1.6) or ((h % 6) * 0.9)
+        cv:setPxEmissive(cx + math.cos(ang) * (rad - 1), cy + math.sin(ang) * (rad - 1), colors.white)
+    elseif pattern == 1 then
+        -- 风格 1：合成波地平线落日（条纹发光落日 + 海面反光波）
+        local midY = iy + math.floor(ih * 0.55)
+        local sr = math.max(2, math.floor(iw * 0.34))
+        for dy = -sr, 0 do
+            local span = math.floor(math.sqrt(math.max(0, sr * sr - dy * dy)) + 0.5)
+            local rowY = midY + dy
+            if rowY % 3 ~= 0 then
+                for dx = -span, span do
+                    cv:setPxEmissive(cx + dx, rowY, colA)
+                end
+            end
+        end
+        for r = 1, 3 do
+            local ry = midY + r * 2 - 1
+            local rw = math.max(1, sr - r + 1)
+            if ry <= iy + ih - 1 then
+                for dx = -rw, rw do
+                    cv:setPxEmissive(cx + dx, ry, colB)
+                end
+            end
+        end
+    elseif pattern == 2 then
+        -- 风格 2：包豪斯几何构成（主色横条 + 辅色竖条 + 焦点圆点）
+        local splitX = ix + math.floor(iw * (0.42 + (h % 3) * 0.1))
+        local splitY = iy + math.floor(ih * 0.5)
+        for y = iy, splitY - 1 do
+            if y % 3 ~= 0 then
+                for x = ix, splitX - 1 do cv:setPxEmissive(x, y, colA) end
+            end
+        end
+        for y = splitY, iy + ih - 1 do
+            if y % 3 ~= 0 then
+                for x = splitX, ix + iw - 1 do cv:setPxEmissive(x, y, colB) end
+            end
+        end
+        cv:setPxEmissive(splitX + 1, iy + 1, colors.white)
+    elseif pattern == 3 then
+        -- 风格 3：律动同心声波环（随节拍呼吸缩放）
+        local pulse = (playing and (beatPulse or 0) > 0.42) and 1 or 0
+        local r1 = math.max(2, rad - pulse)
+        local r2 = math.max(1, r1 - 2)
+        for dx = -r1, r1 do
+            cv:setPxEmissive(cx + dx, cy - r1, colA)
+            cv:setPxEmissive(cx + dx, cy + r1, colA)
+        end
+        for dy = -r1, r1 do
+            cv:setPxEmissive(cx - r1, cy + dy, colA)
+            cv:setPxEmissive(cx + r1, cy + dy, colA)
+        end
+        if r2 >= 1 then
+            for dx = -r2, r2 do
+                cv:setPxEmissive(cx + dx, cy - r2, colB)
+                cv:setPxEmissive(cx + dx, cy + r2, colB)
+            end
+            for dy = -r2, r2 do
+                cv:setPxEmissive(cx - r2, cy + dy, colB)
+                cv:setPxEmissive(cx + r2, cy + dy, colB)
             end
         end
     else
-        -- 默认模式 1：经典 Material You 渐变柱状 EQ
-        for b = 1, barCount do
-            local srcIdx = math.min(totalBars, math.floor((b - 1) * totalBars / barCount) + 1)
-            local level = state.spectrum[srcIdx] or 0
-            local peak  = state.peaks[srcIdx] or 0
-            local bx = startX + (b - 1) * stepW
-
-            -- 静音时呈现 Material 3 柔和底线
-            drawText(win, bx, y + h - 1, string.rep("\140", drawW), colors.lightGray, bgCol)
-
-            local fillH = math.floor(level * h + 0.4)
-            local peakRow = math.min(h, math.max(0, math.floor(peak * h + 0.5)))
-
-            for r = 1, fillH do
-                local py = y + h - r
-                local ratio = r / h
-                local col = colors.blue
-                if ratio > 0.72 then
-                    col = colors.lime
-                elseif ratio > 0.35 then
-                    col = colors.cyan
-                end
-                fillRect(win, bx, py, drawW, 1, col)
+        -- 风格 4：等轴棱镜菱形徽章（发光双层菱形）
+        local pr = math.max(2, rad)
+        for dy = -pr, pr do
+            local span = pr - math.abs(dy)
+            cv:setPxEmissive(cx - span, cy + dy, colA)
+            cv:setPxEmissive(cx + span, cy + dy, colA)
+            if span >= 2 then
+                cv:setPxEmissive(cx - span + 2, cy + dy, colB)
+                cv:setPxEmissive(cx + span - 2, cy + dy, colB)
             end
+        end
+        cv:setPxEmissive(cx, cy, colors.white)
+    end
+end
 
-            if peakRow > fillH and peakRow >= 1 and peak > 0.08 then
-                local py = y + h - peakRow
-                drawText(win, bx, py, string.rep("\140", drawW), peakCol, bgCol)
+-- ============================================================
+-- 干净平滑的半格胶囊按钮（绝无 ┤ / ├ 毛刺！）
+-- ============================================================
+local function drawSubPill(cv, btnList, id, x, y, w, label, bg, fg)
+    if w <= 0 then return end
+    local px = (x - 1) * 2 + 1
+    local py = (y - 1) * 3 + 1
+    if w >= 3 then
+        -- 两端各缩进 1 个子像素（干净的半格平滑边缘，彻底消除 ┤ ├ 尖刺）
+        cv:fillPxRect(px + 1, py, w * 2 - 2, 3, bg)
+    else
+        cv:fillPxRect(px, py, w * 2, 3, bg)
+    end
+    local innerMax = (w >= 4) and (w - 2) or w
+    local clipped = utf8Truncate(label, innerMax)
+    local visW = utf8Width(clipped)
+    local lp = math.floor(math.max(0, w - visW) / 2)
+    cv:drawText(x + lp, y, clipped, fg, bg, innerMax)
+    if btnList and id then
+        btnList[#btnList + 1] = { id = id, x1 = x, y1 = y, x2 = x + w - 1, y2 = y }
+    end
+end
+
+-- ============================================================
+-- 真正 2×3 圆形发光播放/暂停主按钮（9×8 像素圆环 + 居中 ▶/||，零 p6 碰撞，光影下全环均匀发光！）
+-- ============================================================
+local PLAY_CIRCLE_RING = {
+    "..#####...",
+    ".#.....#..",
+    "#.......#.",
+    "#.......#.",
+    "#.......#.",
+    "#.......#.",
+    ".#.....#..",
+    "..#####...",
+    "..........",
+}
+
+local function drawCircularPlayFAB(cv, fabColCenter, fabRow, isTall, isPlayingNow, fabBg, fabFg, surfaceBg)
+    -- 5×3 字符格（10×9 子像素），x0 严格对齐奇数列、y0 对齐 dy=0，圆环 0 次落入 p6 位
+    local xCol = fabColCenter - 2
+    local yRow = fabRow - 1
+    local x0 = (xCol - 1) * 2 + 1
+    local y0 = (yRow - 1) * 3 + 1
+    local ringCol = fabBg or colors.lime
+    local bg = surfaceBg or colors.gray
+    for r = 1, 9 do
+        local rowStr = PLAY_CIRCLE_RING[r]
+        for c = 1, 10 do
+            if rowStr:sub(c, c) == "#" then
+                cv:setPx(x0 + c - 1, y0 + r - 1, ringCol)
+            end
+        end
+    end
+    -- 居中图标同为自发光前景 ringCol：暂停用严格居中的 2×3 双竖杠（x=4,6 y=4..5，四边均留 2px，零 p6），播放用居中 ▶
+    if isPlayingNow then
+        cv:setPx(x0 + 3, y0 + 3, ringCol)
+        cv:setPx(x0 + 3, y0 + 4, ringCol)
+        cv:setPx(x0 + 5, y0 + 3, ringCol)
+        cv:setPx(x0 + 5, y0 + 4, ringCol)
+    else
+        cv:drawText(fabColCenter, fabRow, "\16", ringCol, bg, 1)
+    end
+end
+
+-- ============================================================
+-- 严格按列对齐的 2×3 高精波形（每柱独占完整字符列，3 倍垂直精度且绝不串色！）
+-- ============================================================
+local function drawSubpixelWave(cv, xCol, yRow, wCols, hRows, btnList)
+    if wCols <= 0 or hRows <= 0 then return end
+    local px = (xCol - 1) * 2 + 1
+    local py = (yRow - 1) * 3 + 1
+    local pw = wCols * 2
+    local ph = hRows * 3
+    cv:fillPxRect(px, py, pw, ph, colors.black)
+
+    local innerColX = xCol + 1
+    local innerCols = wCols - 2
+    local innerY = py + 1
+    local innerH = ph - 2
+    if innerCols < 4 or innerH < 3 then return end
+
+    local isLive = (state.playing and not state.paused)
+    local style = state.waveStyle or 1
+    local totalBars = #state.spectrum
+
+    if style == 4 then
+        -- 模式 4：高精实时弹跳示波器
+        local innerX = (innerColX - 1) * 2 + 1
+        local innerW = innerCols * 2
+        local midY = innerY + math.floor(innerH / 2)
+        cv:drawLinePx(innerX, midY, innerX + innerW - 1, midY, colors.gray)
+        local prevX, prevY = innerX, midY
+        for i = 0, innerW - 1 do
+            local v = 0
+            if isLive then
+                local oscIdx = math.min(64, math.max(1, math.floor(i * 64 / innerW) + 1))
+                local sIdx = math.min(totalBars, math.max(1, math.floor(i * totalBars / innerW) + 1))
+                local specLv = state.spectrum[sIdx] or 0
+                local oscV = state.oscWave[oscIdx]
+                if oscV and math.abs(oscV) > 0.01 then
+                    local dir = (oscV >= 0) and 1 or -1
+                    v = oscV * 0.72 + dir * specLv * 0.45
+                else
+                    v = specLv * math.sin((state.wavePhase or 0) * 2.1 + i * 0.55)
+                end
+                v = math.max(-1, math.min(1, v))
+            end
+            local cy = math.max(innerY, math.min(innerY + innerH - 1, midY - math.floor(v * (innerH / 2 - 1) + 0.5)))
+            local col = (not isLive) and colors.lightGray or colors.lime
+            if i > 0 then
+                cv:drawLinePx(prevX, prevY, innerX + i, cy, col)
+            else
+                cv:setPx(innerX + i, cy, col)
+            end
+            prevX, prevY = innerX + i, cy
+        end
+    else
+        -- 柱状 / 对称 / 浮光：每根柱子严格对齐整列（2px 宽，间隔 1 整列或紧邻），彻底消除相邻柱串色！
+        local useGap = (innerCols >= 16)
+        local stepCol = useGap and 2 or 1
+        local bars = math.min(totalBars, math.max(4, math.floor((innerCols + (useGap and 1 or 0)) / stepCol)))
+        local usedCols = bars * stepCol - (useGap and 1 or 0)
+        local startCol = innerColX + math.floor((innerCols - usedCols) / 2)
+        local barPxW = useGap and 2 or 1
+
+        if style == 2 then
+            -- 模式 2：2×3 对称声波
+            local midY = innerY + math.floor(innerH / 2)
+            local halfH = math.max(1, math.floor(innerH / 2))
+            for b = 1, bars do
+                local idx = math.min(totalBars, math.floor((b - 1) * totalBars / bars) + 1)
+                local lv = isLive and (state.spectrum[idx] or 0) or 0
+                local bx = (startCol + (b - 1) * stepCol - 1) * 2 + 1
+                local span = math.floor(lv * halfH)
+                cv:fillPxRect(bx, midY, barPxW, 1, colors.lightGray)
+                for d = 0, span do
+                    local col = (d / halfH > 0.55) and colors.lime or colors.cyan
+                    cv:fillPxRect(bx, midY - d, barPxW, 1, col)
+                    cv:fillPxRect(bx, midY + d, barPxW, 1, col)
+                end
+            end
+        elseif style == 3 then
+            -- 模式 3：2×3 极简浮光点阵
+            for b = 1, bars do
+                local idx = math.min(totalBars, math.floor((b - 1) * totalBars / bars) + 1)
+                local lv = isLive and (state.spectrum[idx] or 0) or 0
+                local pk = isLive and (state.peaks[idx] or 0) or 0
+                local bx = (startCol + (b - 1) * stepCol - 1) * 2 + 1
+                cv:fillPxRect(bx, innerY + innerH - 1, barPxW, 1, colors.gray)
+                if lv > 0.04 then
+                    local ly = innerY + innerH - 1 - math.floor(lv * (innerH - 1))
+                    cv:fillPxRect(bx, ly, barPxW, 2, colors.lime)
+                end
+                if pk > 0.08 then
+                    local py2 = innerY + innerH - 1 - math.floor(pk * (innerH - 1))
+                    cv:fillPxRect(bx, py2, barPxW, 1, colors.pink)
+                end
+            end
+        else
+            -- 默认模式 1：3 倍垂直精度弹性柱状频谱 + 缓落峰值点（纯双色格，极其利落）
+            for b = 1, bars do
+                local idx = math.min(totalBars, math.floor((b - 1) * totalBars / bars) + 1)
+                local lv = isLive and (state.spectrum[idx] or 0) or 0
+                local pk = isLive and (state.peaks[idx] or 0) or 0
+                local bx = (startCol + (b - 1) * stepCol - 1) * 2 + 1
+                cv:fillPxRect(bx, innerY + innerH - 1, barPxW, 1, colors.lightGray)
+                local fillH = math.floor(lv * innerH)
+                if fillH > 0 then
+                    -- 按整行高度分色，避免同一字符格内同时出现两种柱色 + 黑底
+                    local lowH = math.min(fillH, math.floor(innerH * 0.45))
+                    local midH = math.min(fillH, math.floor(innerH * 0.78))
+                    cv:fillPxRect(bx, innerY + innerH - lowH, barPxW, lowH, colors.blue)
+                    if midH > lowH then
+                        cv:fillPxRect(bx, innerY + innerH - midH, barPxW, midH - lowH, colors.cyan)
+                    end
+                    if fillH > midH then
+                        cv:fillPxRect(bx, innerY + innerH - fillH, barPxW, fillH - midH, colors.lime)
+                    end
+                end
+                local pkRow = math.min(innerH - 1, math.floor(pk * innerH))
+                if pkRow > fillH + 1 and pk > 0.08 then
+                    cv:fillPxRect(bx, innerY + innerH - 1 - pkRow, barPxW, 1, colors.pink)
+                end
             end
         end
     end
 
-    -- 切换频谱彩蛋模式后短暂显示 1.8 秒极简角标，随后自动隐去
-    if os.clock() < (state.waveBadgeUntil or 0) and w >= 12 then
-        local names = CONFIG.ENABLE_CN_UI and { "经典柱状", "对称声波", "极简浮光" } or { "BARS", "MIRROR", "ZEN" }
+    if os.clock() < (state.waveBadgeUntil or 0) and wCols >= 12 then
+        local names = CONFIG.ENABLE_CN_UI and { "2×3 柱状", "对称声波", "极简浮光", "实时示波" } or { "BARS", "MIRROR", "ZEN", "SCOPE" }
         local tag = " " .. (names[style] or "BARS") .. " "
-        drawText(win, x + w - utf8Width(tag), y, tag, colors.yellow, colors.gray)
+        cv:drawText(xCol + wCols - utf8Width(tag), yRow, tag, colors.white, colors.lightGray)
     end
-
     if btnList then
-        table.insert(btnList, { id = "wave_egg", x1 = x, y1 = y, x2 = x + w - 1, y2 = y + h - 1 })
+        btnList[#btnList + 1] = { id = "wave_egg", x1 = xCol, y1 = yRow, x2 = xCol + wCols - 1, y2 = yRow + hRows - 1 }
     end
 end
 
--- 博朗 / 监听级滑动窗口 LED 音量柱（0..100% 绿->黄->橙，继续向右推滑出 101..200% 红色数字增压区）
-local function drawMaterialVolume(win, btnList, x, y, w, bgCol)
+local function drawSubVolume(cv, btnList, x, y, w, bgCol)
     if w < 12 then return end
     local pct = math.floor((state.volume / 3.0) * 100 + 0.5)
     local isBoost = (pct > 100)
-    drawPill(win, btnList, "vol_dn", x, y, 3, isBoost and "\17" or "-", colors.lightGray, colors.white)
-    drawPill(win, btnList, "vol_up", x + w - 3, y, 3, (pct >= 100 and pct < 200) and "\16" or "+",
+    local isCol = (THEMES[state.themeIdx] and THEMES[state.themeIdx].colorful == true)
+    drawSubPill(cv, btnList, "vol_dn", x, y, 3, isBoost and "\17" or "-", colors.lightGray, colors.white)
+    drawSubPill(cv, btnList, "vol_up", x + w - 3, y, 3, (pct >= 100 and pct < 200) and "\16" or "+",
         isBoost and colors.red or colors.lightGray,
         isBoost and colors.black or colors.white)
 
     local volTxt = string.format("%3d%%", pct)
     local segX = x + 4
     local segW = w - 8 - #volTxt - 1
-    local offFg = (bgCol == colors.black) and colors.gray or colors.black
-
-    -- 滑动视窗：0..100% 时视窗固定在 [0, 100]；超过 100% 后视窗随音量向右推 [pct-100, pct]
     local winMax = math.max(100, pct)
     local winMin = winMax - 100
 
     if segW >= 6 then
+        local py = (y - 1) * 3 + 1
+        local offCol = (bgCol == colors.black) and colors.gray or colors.black
         for i = 1, segW do
-            local bx = segX + i - 1
             local blockPct = winMin + (i / segW) * 100
-            local fg = offFg
+            local col = offCol
             if blockPct <= pct or (i == 1 and pct > 0) then
-                if blockPct > 85 then
-                    fg = colors.red       -- 85..100% 红区 + 101..200% 向右推进数字增压红区
-                elseif blockPct > 70 then
-                    fg = colors.orange    -- 高音量橙区 (70..85%)
-                elseif blockPct > 52 then
-                    fg = colors.yellow    -- 中高暖黄区 (52..70%)
+                if isCol then
+                    if blockPct > 85 then col = colors.red
+                    elseif blockPct > 70 then col = colors.orange
+                    elseif blockPct > 52 then col = colors.yellow
+                    else col = colors.lime end
                 else
-                    fg = colors.lime      -- 莫奈主色舒适区 (0..52%)
+                    col = (blockPct > 100) and colors.red or colors.lime
                 end
             end
-            -- \149 为自带右侧间隙的竖向 LED 色块，既饱满又颗颗分明
-            drawText(win, bx, y, "\149", fg, bgCol)
+            cv:fillPxRect((segX + i - 2) * 2 + 1, py, 1, 3, col)
         end
-        local txtCol = (pct > 85) and colors.red or ((pct > 70) and colors.orange or colors.brown)
-        drawText(win, segX + segW + 1, y, volTxt, txtCol, bgCol)
+        local txtCol = isCol
+            and ((pct > 85) and colors.red or ((pct > 70) and colors.orange or colors.brown))
+            or ((pct > 100) and colors.red or colors.brown)
+        cv:drawText(segX + segW + 1, y, volTxt, txtCol, bgCol)
         if btnList then
-            table.insert(btnList, {
-                id = "vol_bar",
-                x1 = segX,
-                y1 = y,
-                x2 = segX + segW - 1,
-                y2 = y,
-                winMin = winMin
-            })
+            btnList[#btnList + 1] = { id = "vol_bar", x1 = segX, y1 = y, x2 = segX + segW - 1, y2 = y, winMin = winMin }
         end
     else
-        drawText(win, x + 4, y, volTxt, isBoost and colors.red or colors.lime, bgCol)
+        cv:drawText(x + 4, y, volTxt, isBoost and colors.red or colors.lime, bgCol)
     end
 end
 
@@ -1039,8 +2138,7 @@ local function formatTime(sec)
     return string.format("%02d:%02d", math.floor(s / 60), s % 60)
 end
 
-local function drawMaterialProgress(win, btnList, x, y, w, bgCol)
-    if w < 14 then return end
+local function getPlaybackTimes()
     local total = state.totalBytes or 0
     local ratio = 0
     if state.draggingSeek then
@@ -1048,46 +2146,41 @@ local function drawMaterialProgress(win, btnList, x, y, w, bgCol)
     elseif total > 0 then
         ratio = math.max(0, math.min(1, (state.posBytes or 0) / total))
     end
-
     local curSec = 0
     if state.draggingSeek and total > 0 then
         curSec = (ratio * total) / 6000
     elseif state.playing or (state.posBytes or 0) > 0 then
         curSec = (state.posBytes or 0) / 6000
     end
-    local leftTxt = formatTime(curSec)
-    local rightTxt = (total > 0) and formatTime(total / 6000) or "--:--"
+    local totalSec = (total > 0) and (total / 6000) or -1
+    return curSec, totalSec, ratio, (state.playing and total > 0)
+end
 
-    local trackX = x + #leftTxt + 1
-    local trackW = w - #leftTxt - #rightTxt - 2
-    if trackW < 4 then
-        drawText(win, x, y, leftTxt .. "/" .. rightTxt, colors.cyan, bgCol, w)
-        return
-    end
-
-    local canSeek = (state.playing and total > 0)
-    drawText(win, x, y, leftTxt, state.draggingSeek and colors.yellow or (canSeek and colors.cyan or colors.brown), bgCol)
-    local knob = canSeek and (math.floor(ratio * (trackW - 1) + 0.5) + 1) or 0
-    for i = 1, trackW do
-        local cx = trackX + i - 1
-        if i == knob and knob > 0 then
-            drawText(win, cx, y, "\7", state.draggingSeek and colors.yellow or colors.white, bgCol)
-        elseif i < knob then
-            drawText(win, cx, y, "`", state.draggingSeek and colors.yellow or colors.lime, bgCol)
-        else
-            drawText(win, cx, y, "`", colors.lightGray, bgCol)
+-- 2×3 平滑子像素进度条 + 1 子像素步进圆润拖块（2×2 纯白发光滑块，绝不碰 p6，绝无 Z 字畸变！）
+local function drawSubProgress(cv, btnList, x, y, w)
+    if w < 8 then return end
+    local _, _, ratio, canSeek = getPlaybackTimes()
+    local pTrackX = (x - 1) * 2 + 1
+    local pTrackW = w * 2
+    local py = (y - 1) * 3 + 1
+    -- 1px 精致中轴滑轨（dy=1，恒定走自发光前景）
+    cv:fillPxRect(pTrackX, py + 1, pTrackW, 1, colors.lightGray)
+    if canSeek or state.draggingSeek then
+        local fillPx = math.floor(ratio * math.max(0, pTrackW - 2) + 0.5)
+        if fillPx > 0 then
+            cv:fillPxRect(pTrackX, py + 1, fillPx, 1, colors.lime)
         end
+        -- 子像素级平滑移动拖块（kx 逐子像素步进，2×2 尺寸仅占 dy=0..1，绝不碰 p6！）
+        local kx = pTrackX + fillPx
+        -- 若滑块跨字符格（kx 为偶数），清空同格相邻 1px 轨道以严格维持每格最多 2 色，彻底杜绝串色
+        if kx % 2 == 0 then
+            if kx - 1 >= pTrackX then cv:setPx(kx - 1, py + 1, colors.gray) end
+            if kx + 2 <= pTrackX + pTrackW - 1 then cv:setPx(kx + 2, py + 1, colors.gray) end
+        end
+        cv:fillPxRect(kx, py, 2, 2, colors.white)
     end
-    drawText(win, trackX + trackW + 1, y, rightTxt, colors.brown, bgCol)
-
     if btnList then
-        table.insert(btnList, {
-            id = "seek_bar",
-            x1 = trackX,
-            y1 = y,
-            x2 = trackX + trackW - 1,
-            y2 = y
-        })
+        btnList[#btnList + 1] = { id = "seek_bar", x1 = x, y1 = y, x2 = x + w - 1, y2 = y }
     end
 end
 
@@ -1099,10 +2192,10 @@ local function getModeLabel()
 end
 
 local function getSongChip(song)
-    if not song then return "---", colors.lightGray, colors.brown end
-    if song.kind == "url"  then return tr("WEB", "网"), colors.blue, colors.cyan end
-    if song.kind == "demo" then return tr("DMO", "测"), colors.lightGray, colors.yellow end
-    return tr("LOC", "本"), colors.lightGray, colors.lime
+    if not song then return "", colors.gray, colors.brown end
+    if song.kind == "url"  then return tr("Web", "在线"), colors.gray, colors.brown end
+    if song.kind == "demo" then return tr("Demo", "示例"), colors.gray, colors.brown end
+    return tr("Loc", "本地"), colors.gray, colors.brown
 end
 
 local function getStatusText()
@@ -1117,473 +2210,448 @@ local function getStatusText()
     return tr("Ready", "待机就绪")
 end
 
-local function renderHostOrRemote(win, w, h, btnList)
-    win.setBackgroundColor(colors.black)
-    win.setTextColor(colors.white)
-    win.clear()
+-- 右卡内容（支持水平滑动偏移 offsetCols）
+local function drawRightPanelContent(cv, viewType, offsetCols, rightX, topY, rightW, bodyH, isRemote, isCol, btnList)
+    local rx = rightX + offsetCols
+    local hasFolders = (#state.folders > 1)
+    local listStartY = topY + 3
+    local listRows = math.max(3, bodyH - 5)
+    local curPage, totalPages = 1, 1
 
+    if viewType == "folders" and hasFolders then
+        local bp = state.browsePath or ""
+        local entries = getBrowseEntries(bp)
+        if bp ~= "" then
+            local upW = 8
+            drawSubPill(cv, btnList, "fld_up", rx + 1, topY + 1, upW, tr("< Back", "< 返回"), colors.lightGray, isCol and colors.yellow or colors.white)
+            local dirTitle = folderLastSeg(bp)
+            local dirCnt = string.format("%d", #entries)
+            cv:drawText(rx + 2 + upW, topY + 1, dirTitle, colors.white, colors.gray, math.max(4, rightW - upW - #dirCnt - 5))
+            cv:drawText(rx + rightW - #dirCnt - 2, topY + 1, dirCnt, colors.brown, colors.gray)
+        else
+            cv:drawText(rx + 2, topY + 1, tr("Folders", "分类目录"), colors.white, colors.gray)
+            local dirCnt = string.format("%d %s", math.max(0, #entries - 1), tr("dirs", "个分类"))
+            cv:drawText(rx + rightW - utf8Width(dirCnt) - 2, topY + 1, dirCnt, colors.brown, colors.gray)
+        end
+        cv:fillPxRect((rx) * 2 + 1, (topY + 1) * 3 + 2, (rightW - 2) * 2, 1, colors.lightGray)
+
+        totalPages = math.max(1, math.ceil(math.max(1, #entries) / listRows))
+        if state.folderPage > totalPages then state.folderPage = totalPages end
+        if state.folderPage < 1 then state.folderPage = 1 end
+        curPage = state.folderPage
+
+        local playFolder = (state.playing and state.songs[state.playingIdx]) and state.songs[state.playingIdx].folder or nil
+        local sIdx = (curPage - 1) * listRows + 1
+        local eIdx = math.min(#entries, sIdx + listRows - 1)
+        for fi = sIdx, eIdx do
+            local ent = entries[fi]
+            local rowY = listStartY + (fi - sIdx)
+            local isAct = (ent.path == state.folderFilter and (ent.kind == "all" or ent.kind == "leaf" or ent.kind == "all_here"))
+            local isPlayDir = (playFolder ~= nil and ent.kind ~= "all" and isSongInFolderPath(playFolder, ent.path, ent.hasSub or ent.recursive))
+            local rowBg = isAct and colors.blue or colors.gray
+            local fLbl = ent.label
+            local fCnt = tostring(ent.count or 0)
+            local icon = isPlayDir and "\16" or ((ent.kind == "all" or ent.kind == "all_here") and "\4" or (ent.hasSub and ">" or "+"))
+            if isAct then
+                cv:fillPxRect(rx * 2 + 2, (rowY - 1) * 3 + 1, (rightW - 2) * 2 - 2, 3, rowBg)
+            end
+            cv:drawText(rx + 2, rowY, icon, isPlayDir and colors.lime or (ent.hasSub and colors.cyan or colors.brown), rowBg)
+            cv:drawText(rx + 4, rowY, fLbl, isPlayDir and colors.lime or colors.white, rowBg, rightW - #fCnt - 7)
+            cv:drawText(rx + rightW - #fCnt - 2, rowY, fCnt, colors.brown, rowBg)
+            if btnList then
+                btnList[#btnList + 1] = { id = "fld_open_" .. fi, x1 = rightX + 1, y1 = rowY, x2 = rightX + rightW - 2, y2 = rowY }
+            end
+        end
+    else
+        local vis = getVisibleSongIndices()
+        cv:drawText(rx + 2, topY + 1, tr("Up Next", "播放列表"), colors.white, colors.gray)
+        local cntStr = (hasFolders and state.folderFilter ~= "ALL")
+            and string.format("%d/%d", #vis, #state.songs)
+            or tostring(#state.songs)
+        cv:drawText(rx + rightW - #cntStr - 2, topY + 1, cntStr, colors.brown, colors.gray)
+
+        if hasFolders then
+            local fy = topY + 2
+            local backW = 8
+            drawSubPill(cv, btnList, "fld_back", rx + 1, fy, backW, tr("< Dirs", "< 分类"), colors.lightGray, isCol and colors.yellow or colors.white)
+            drawSubPill(cv, btnList, "fld_prev", rx + rightW - 8, fy, 3, "\17", colors.lightGray, colors.white)
+            drawSubPill(cv, btnList, "fld_next", rx + rightW - 4, fy, 3, "\16", colors.lightGray, colors.white)
+            local fl = folderDisplayName(state.folderFilter)
+            local midW = math.max(4, rightW - backW - 11)
+            drawSubPill(cv, btnList, "fld_back", rx + 2 + backW, fy, midW, fl, colors.blue, colors.white)
+            listStartY = topY + 4
+            listRows = math.max(3, bodyH - 6)
+        else
+            cv:fillPxRect(rx * 2 + 1, (topY + 1) * 3 + 2, (rightW - 2) * 2, 1, colors.lightGray)
+        end
+
+        totalPages = math.max(1, math.ceil(math.max(1, #vis) / listRows))
+        if state.page > totalPages then state.page = totalPages end
+        if state.page < 1 then state.page = 1 end
+        curPage = state.page
+
+        if #vis == 0 then
+            cv:drawText(rx + 2, listStartY + 1,
+                isRemote and tr("Waiting Host...", "等待同步歌单...") or tr("No tracks in folder", "当前文件夹暂无曲目"),
+                colors.brown, colors.gray, rightW - 4)
+        else
+            local sIdx = (curPage - 1) * listRows + 1
+            local eIdx = math.min(#vis, sIdx + listRows - 1)
+            for vi = sIdx, eIdx do
+                local i = vis[vi]
+                local song = state.songs[i]
+                local rowY = listStartY + (vi - sIdx)
+                local isSel = (i == state.selectedIdx)
+                local isPlay = (state.playing and i == state.playingIdx)
+                local rowBg = isSel and colors.blue or colors.gray
+                local cTxt, _, cFg = getSongChip(song)
+                if isSel then
+                    cv:fillPxRect(rx * 2 + 2, (rowY - 1) * 3 + 1, (rightW - 2) * 2 - 2, 3, rowBg)
+                end
+                cv:drawText(rx + 2, rowY, isPlay and "\16" or "\7", isPlay and colors.lime or colors.lightGray, rowBg)
+                cv:drawText(rx + 4, rowY, song.name, isPlay and colors.lime or colors.white, rowBg, rightW - utf8Width(cTxt) - 7)
+                cv:drawText(rx + rightW - utf8Width(cTxt) - 2, rowY, cTxt, cFg, rowBg)
+                if btnList then
+                    btnList[#btnList + 1] = { id = "song_" .. i, x1 = rightX + 1, y1 = rowY, x2 = rightX + rightW - 2, y2 = rowY }
+                end
+            end
+        end
+    end
+    return curPage, totalPages
+end
+
+-- 口袋电脑/窄屏视图（支持水平滑动偏移 offsetCols）
+local function drawPocketView(cv, viewType, offsetCols, w, h, curName, isPlayingNow, isRemote, isCol, btnList)
+    local ox = offsetCols
+    if viewType == "player" then
+        local curSec, totalSec = getPlaybackTimes()
+        local artCols, artRows = 6, 4
+        drawAlbumArt(cv, (1 + ox) * 2 + 1, 2 * 3 + 1, artCols * 2, artRows * 3, curName, isPlayingNow, state.animPhase, state.beatPulse)
+        cv:drawBigDigits((artCols + 2 + ox) * 2 + 1, 2 * 3 + 3, formatTime(curSec), colors.lime)
+        cv:drawText(artCols + 3 + ox, 6, "/ " .. formatTime(totalSec), colors.brown, colors.black, math.max(4, w - artCols - 4))
+
+        local fabRow = h - 3
+        local progY = h - 5
+        local titleY = h - 6
+        local waveY = 8
+        local waveH = math.max(3, titleY - waveY - 1)
+        if not isRemote then
+            drawSubpixelWave(cv, 2 + ox, waveY, w - 2, waveH, btnList)
+        else
+            cv:fillRoundRect((1 + ox) * 2 + 1, (waveY - 1) * 3 + 1, (w - 2) * 2, waveH * 3, 2, colors.blue)
+            local badge = state.hostSynced and (isPlayingNow and "\14 PLAYING \14" or "\14 PIXEL AUDIO") or "SEARCHING..."
+            cv:drawText(2 + ox + math.floor(math.max(0, (w - 2) - #badge) / 2), waveY + math.floor(waveH / 2), badge,
+                state.hostSynced and colors.lime or colors.orange, colors.blue, w - 2)
+        end
+
+        local scrollTitle = marqueeText(curName, w - 2, isPlayingNow and os.clock() or 0)
+        cv:drawText(2 + ox, titleY, scrollTitle, state.playing and colors.white or colors.brown, colors.black, w - 2)
+        drawSubProgress(cv, btnList, 2 + ox, progY, w - 2)
+
+        -- 真圆形居中播放键（无停止键，严格双色零畸变）
+        local fabCol = math.floor(w / 2) + 1 + ox
+        drawCircularPlayFAB(cv, fabCol, fabRow, false, isPlayingNow, (isCol and isPlayingNow) and colors.orange or colors.lime, colors.green, colors.black)
+        if btnList then
+            btnList[#btnList + 1] = { id = "toggle", x1 = fabCol - 3, y1 = fabRow - 1, x2 = fabCol + 2, y2 = fabRow + 1 }
+        end
+        drawSubPill(cv, btnList, "prev", 3 + ox, fabRow, 4, "|<", colors.gray, colors.white)
+        drawSubPill(cv, btnList, "next", w - 5 + ox, fabRow, 4, ">|", colors.gray, colors.white)
+    else
+        local hasFolders = (#state.folders > 1)
+        local inFolderDir = (hasFolders and state.listView == "folders")
+        local listTop = 3
+        if inFolderDir then
+            local bp = state.browsePath or ""
+            local entries = getBrowseEntries(bp)
+            if bp ~= "" then
+                drawSubPill(cv, btnList, "fld_up", 2 + ox, listTop, 8, tr("< Back", "< 返回"), colors.lightGray, colors.white)
+                drawSubPill(cv, btnList, "fld_up", 11 + ox, listTop, math.max(4, w - 11), folderLastSeg(bp), colors.blue, colors.white)
+                listTop = 4
+            end
+            local listRows = math.max(3, h - listTop - 2)
+            local totalPages = math.max(1, math.ceil(math.max(1, #entries) / listRows))
+            if state.folderPage > totalPages then state.folderPage = totalPages end
+            local sIdx = (state.folderPage - 1) * listRows + 1
+            local eIdx = math.min(#entries, sIdx + listRows - 1)
+            cv:fillRoundRect((1 + ox) * 2 + 1, (listTop - 1) * 3 + 1, (w - 2) * 2, listRows * 3, 2, colors.gray)
+            for fi = sIdx, eIdx do
+                local ent = entries[fi]
+                local rowY = listTop + (fi - sIdx)
+                local isAct = (ent.path == state.folderFilter)
+                local rowBg = isAct and colors.blue or colors.gray
+                local pfx = (ent.kind == "all" or ent.kind == "all_here") and "\4 " or (ent.hasSub and "> " or "+ ")
+                if isAct then cv:fillPxRect((1 + ox) * 2 + 2, (rowY - 1) * 3 + 1, (w - 2) * 2 - 2, 3, rowBg) end
+                cv:drawText(3 + ox, rowY, pfx .. ent.label, colors.white, rowBg, w - 4)
+                if btnList then btnList[#btnList + 1] = { id = "fld_open_" .. fi, x1 = 2, y1 = rowY, x2 = w - 1, y2 = rowY } end
+            end
+        else
+            local vis = getVisibleSongIndices()
+            if hasFolders then
+                drawSubPill(cv, btnList, "fld_back", 2 + ox, listTop, 8, tr("< Dirs", "< 分类"), colors.lightGray, colors.white)
+                drawSubPill(cv, btnList, "fld_next", 11 + ox, listTop, math.max(4, w - 11), folderDisplayName(state.folderFilter), colors.blue, colors.white)
+                listTop = 4
+            end
+            local listRows = math.max(3, h - listTop - 2)
+            local totalPages = math.max(1, math.ceil(math.max(1, #vis) / listRows))
+            if state.page > totalPages then state.page = totalPages end
+            cv:fillRoundRect((1 + ox) * 2 + 1, (listTop - 1) * 3 + 1, (w - 2) * 2, listRows * 3, 2, colors.gray)
+            local sIdx = (state.page - 1) * listRows + 1
+            local eIdx = math.min(#vis, sIdx + listRows - 1)
+            for vi = sIdx, eIdx do
+                local i = vis[vi]
+                local rowY = listTop + (vi - sIdx)
+                local isPlay = (state.playing and i == state.playingIdx)
+                local isSel = (i == state.selectedIdx)
+                local rowBg = isSel and colors.blue or colors.gray
+                if isSel then cv:fillPxRect((1 + ox) * 2 + 2, (rowY - 1) * 3 + 1, (w - 2) * 2 - 2, 3, rowBg) end
+                cv:drawText(3 + ox, rowY, (isPlay and "\16 " or "\7 ") .. state.songs[i].name, isPlay and colors.lime or colors.white, rowBg, w - 4)
+                if btnList then btnList[#btnList + 1] = { id = "song_" .. i, x1 = 2, y1 = rowY, x2 = w - 1, y2 = rowY } end
+            end
+        end
+    end
+end
+
+local function renderHostOrRemote(win, w, h, btnList, cache)
+    local cv = PixelCanvas.new(w, h)
     local isRemote = (role == "remote")
     local curSong = state.songs[state.playingIdx]
     local curName = state.playing and (curSong and curSong.name or state.nowTitle) or getStatusText()
     local isPlayingNow = (state.playing and not state.paused)
     local modeLbl = getModeLabel()
-    local themeObj = THEMES[state.themeIdx]
+    local themeObj = THEMES[state.themeIdx] or THEMES[1]
+    local isCol = (themeObj.colorful == true)
+    local nowClock = os.clock()
 
-    -- ========================================================
-    -- A. 宽屏 Material You 平板分栏布局 (w >= 48 且 h >= 15)
-    -- ========================================================
     if w >= 48 and h >= 15 then
-        -- 1. Android 极简顶栏（无厚重蓝条，融入画布 + 莫奈胶囊）
-        fillRect(win, 1, 1, w, 1, colors.black)
-        drawText(win, 2, 1, "\14", colors.lime, colors.black)
-        drawText(win, 4, 1, tr("Pixel Music", "Pixel 音乐"), colors.white, colors.black)
-        table.insert(btnList, { id = "title_egg", x1 = 2, y1 = 1, x2 = 15, y2 = 1 })
+        local isTall = (h >= 32)
+        -- 1. 极简顶栏 + 实时数字时钟
+        cv:drawText(2, 1, "\14", colors.lime, colors.black)
+        cv:drawText(4, 1, tr("Pixel Music", "Pixel 音乐"), colors.white, colors.black)
+        btnList[#btnList + 1] = { id = "title_egg", x1 = 2, y1 = 1, x2 = 15, y2 = 1 }
 
-        -- 右上角 Material 胶囊群：无线状态 / 莫奈色盘 / 语言 / 刷新
         local scanW = 6
-        drawPill(win, btnList, "scan", w - scanW, 1, scanW, isRemote and tr("Sync", "同步") or tr("Scan", "刷新"), colors.lightGray, colors.white)
+        drawSubPill(cv, btnList, "scan", w - scanW, 1, scanW, isRemote and tr("Sync", "同步") or tr("Scan", "刷新"), colors.lightGray, colors.white)
         local rx = w - scanW - 1
 
         local langW = 4
-        drawPill(win, btnList, "lang", rx - langW, 1, langW, CONFIG.ENABLE_CN_UI and "中" or "EN", colors.lightGray, colors.cyan)
+        drawSubPill(cv, btnList, "lang", rx - langW, 1, langW, CONFIG.ENABLE_CN_UI and "中" or "EN",
+            colors.lightGray, isCol and colors.cyan or colors.white)
         rx = rx - langW - 1
 
         local tLbl = CONFIG.ENABLE_CN_UI and themeObj.cn or themeObj.name
         local tW = math.max(6, utf8Width(tLbl) + 2)
-        drawPill(win, btnList, "theme", rx - tW, 1, tW, tLbl, colors.blue, colors.yellow)
+        drawSubPill(cv, btnList, "theme", rx - tW, 1, tW, tLbl,
+            isCol and colors.blue or colors.lightGray, isCol and colors.yellow or colors.white)
         rx = rx - tW - 1
 
+        local clkStr = getClockStr()
+        local clkW = 7
+        if rx - clkW > 18 then
+            drawSubPill(cv, nil, nil, rx - clkW, 1, clkW, clkStr, colors.gray, colors.lime)
+            rx = rx - clkW - 1
+        end
+
         if (not isRemote) and #narrators > 0 then
-            local djLbl = state.djEnabled and tr("DJ:ON", "DJ:开") or tr("DJ:OF", "DJ:关")
+            local djLbl = state.djEnabled and tr("DJ On", "报幕开") or tr("DJ Off", "报幕关")
             local djW = utf8Width(djLbl) + 2
             if rx - djW > 18 then
-                drawPill(win, btnList, "toggle_dj", rx - djW, 1, djW, djLbl,
-                    state.djEnabled and colors.purple or colors.gray,
-                    state.djEnabled and colors.white or colors.brown)
+                drawSubPill(cv, btnList, "toggle_dj", rx - djW, 1, djW, djLbl,
+                    state.djEnabled and (isCol and colors.purple or colors.blue) or colors.gray,
+                    state.djEnabled and (isCol and colors.white or colors.lime) or colors.brown)
                 rx = rx - djW - 1
             end
         end
 
-        local netTxt = isRemote and (state.hostSynced and tr("LINKED", "已连") or tr("WAIT", "等待"))
-            or (wirelessModem and (tr("WL:", "无线:") .. #speakers) or (tr("SPK:", "音箱:") .. #speakers))
-        local netW = utf8Width(netTxt) + 2
-        if rx - netW > 18 then
-            drawPill(win, nil, nil, rx - netW, 1, netW, netTxt,
-                (isRemote and not state.hostSynced) and colors.red or colors.gray,
-                (isRemote and not state.hostSynced) and colors.green or colors.lime)
+        if w >= 68 then
+            local netTxt = isRemote and (state.hostSynced and tr("Linked", "已连接") or tr("Waiting", "未连接"))
+                or (wirelessModem and (tr("Net:", "无线:") .. #speakers) or (tr("Spk:", "音箱:") .. #speakers))
+            local netW = utf8Width(netTxt) + 2
+            if rx - netW > 18 then
+                drawSubPill(cv, nil, nil, rx - netW, 1, netW, netTxt,
+                    (isRemote and not state.hostSynced) and colors.red or colors.gray,
+                    (isRemote and not state.hostSynced) and colors.black or colors.brown)
+            end
         end
 
-        -- 2. 主双栏卡片区（左：Pixel 媒体卡片，右：播放列表卡片）
+        -- 2. 双栏真 2×3 圆角卡片（抗光影自发光细圆角描边 + 暗灰内芯）
         local topY = 3
         local bodyH = h - 3
         local leftX = 2
-        local leftW = math.floor((w - 3) * 0.48)
+        local leftW = math.floor((w - 3) * 0.50)
         local rightX = leftX + leftW + 1
         local rightW = w - rightX
 
-        -- ----- 左卡：Pixel 媒体控制卡 (Media Control Card) -----
-        fillRect(win, leftX, topY, leftW, bodyH, colors.gray)
+        cv:drawRoundCard(leftX, topY, leftW + 1, bodyH + 1, colors.gray, colors.lightGray)
+        cv:drawRoundCard(rightX, topY, math.min(rightW + 1, w - rightX + 1), bodyH + 1, colors.gray, colors.lightGray)
 
-        -- 顶部状态小胶囊 + 模式胶囊
+        -- ----- 左卡：状态 + 像素封面 + 跑马灯歌名 + 大号像素时间 + 弹性波形 + 圆滑块进度 + 真圆播放键 -----
         local stLbl = isPlayingNow and tr(" \7 PLAYING ", " \7 播放中 ")
             or (state.paused and tr(" \7 PAUSED ", " \7 已暂停 ") or tr(" \7 IDLE ", " \7 待机中 "))
-        local stBg = isPlayingNow and colors.blue or colors.lightGray
-        local stFg = isPlayingNow and colors.lime or colors.brown
-        drawPill(win, nil, nil, leftX + 1, topY + 1, utf8Width(stLbl), stLbl, stBg, stFg)
+        local stInner = isPlayingNow and tr("\7 PLAY", "\7 播放中")
+            or (state.paused and tr("\7 PAUSE", "\7 已暂停") or tr("\7 IDLE", "\7 待机中"))
+        drawSubPill(cv, nil, nil, leftX + 1, topY + 1, utf8Width(stInner) + 2, stInner,
+            isPlayingNow and colors.blue or colors.lightGray, isPlayingNow and colors.lime or colors.brown)
+
         local curSpd = SPEED_PRESETS[state.speedIdx] or 1.0
         local spdLbl = string.format("%.2gx", curSpd)
         if not string.find(spdLbl, "%.") then spdLbl = string.format("%.1fx", curSpd) end
-        drawPill(win, btnList, "speed", leftX + leftW - 14, topY + 1, 6, spdLbl,
-            curSpd ~= 1.0 and colors.cyan or colors.lightGray, curSpd ~= 1.0 and colors.black or colors.white)
-        drawPill(win, btnList, "mode", leftX + leftW - 7, topY + 1, 6, modeLbl, colors.lightGray, colors.yellow)
+        drawSubPill(cv, btnList, "speed", leftX + leftW - 14, topY + 1, 6, spdLbl,
+            curSpd ~= 1.0 and (isCol and colors.cyan or colors.blue) or colors.lightGray,
+            curSpd ~= 1.0 and (isCol and colors.black or colors.lime) or colors.white)
+        drawSubPill(cv, btnList, "mode", leftX + leftW - 7, topY + 1, 6, modeLbl,
+            colors.lightGray, isCol and colors.yellow or colors.white)
 
-        -- 曲目标题 + 曲目序号
-        drawText(win, leftX + 2, topY + 3, curName,
-            state.playing and colors.white or colors.brown, colors.gray, leftW - 4)
-        local subMeta = (#state.songs > 0)
-            and string.format("%s %d / %d", tr("Track", "曲目"), state.playingIdx, #state.songs)
-            or tr("No tracks", "暂无曲目")
-        drawText(win, leftX + 2, topY + 4, subMeta, colors.brown, colors.gray, leftW - 4)
+        -- 自动生成像素封面 + 滚动歌名 + 副标题 + 大号 2×3 像素时间
+        local artCols = isTall and 10 or 7
+        local artRows = isTall and 6 or 5
+        drawAlbumArt(cv, leftX * 2 + 1, (topY + 2) * 3 + 1, artCols * 2, artRows * 3, curName, isPlayingNow, state.animPhase, state.beatPulse)
 
-        -- 底部控件坐标：进度条 + 音量滑块 + 大号莫奈主色 Play/Pause FAB
-        local volY  = topY + bodyH - 4
-        local progY = (bodyH >= 15) and (topY + bodyH - 6) or (topY + bodyH - 5)
+        local metaX = leftX + artCols + 2
+        local metaW = leftW - artCols - 3
+        local scrollTitle = marqueeText(curName, metaW, isPlayingNow and nowClock or 0)
+        cv:drawText(metaX, topY + 3, scrollTitle, state.playing and colors.white or colors.brown, colors.gray, metaW)
 
-        -- 中央：柔和莫奈 EQ 波形区（高度自适应）
-        local waveY = topY + 5
-        local waveH = progY - waveY - 1
-        if waveH >= 2 then
+        local fldName = (curSong and curSong.folder) and folderDisplayName(curSong.folder) or tr("All", "全部")
+        local idxTag = (#state.songs > 0) and string.format(" %d/%d", state.playingIdx, #state.songs) or " 0/0"
+        local fldMax = math.max(4, metaW - utf8Width(idxTag))
+        local fldDisp = utf8Truncate(fldName, fldMax)
+        cv:drawText(metaX, topY + 4, fldDisp .. idxTag, colors.brown, colors.gray, metaW)
+
+        local curSec, totalSec = getPlaybackTimes()
+        cv:drawBigDigits((metaX - 1) * 2 + 1, (topY + 4) * 3 + 1, formatTime(curSec), colors.lime)
+        if metaW > 10 then
+            cv:drawText(metaX + 9, topY + 6, "/ " .. formatTime(totalSec), colors.brown, colors.gray, metaW - 9)
+        end
+
+        -- 2×3 高精波形区
+        local waveY = topY + (isTall and 10 or 8)
+        local progY = topY + bodyH - (isTall and 8 or 6)
+        local volY  = topY + bodyH - (isTall and 6 or 4)
+        local waveH = math.max(3, progY - waveY - 1)
+        if waveH >= 3 then
             if isRemote then
-                fillRect(win, leftX + 2, waveY, leftW - 4, waveH, colors.black)
+                cv:fillRoundRect(leftX * 2 + 1, (waveY - 1) * 3 + 1, (leftW - 2) * 2, waveH * 3, 2, colors.black)
                 local msg = state.hostSynced and tr("Pixel Wireless Remote", "无线遥控已连接") or tr("Searching Host...", "正在搜索主机...")
-                drawText(win, leftX + 2 + math.floor(math.max(0, leftW - 4 - utf8Width(msg)) / 2),
-                    waveY + math.floor(waveH / 2), msg, colors.cyan, colors.black, leftW - 4)
+                cv:drawText(leftX + 1 + math.floor(math.max(0, leftW - 2 - utf8Width(msg)) / 2),
+                    waveY + math.floor(waveH / 2), msg, colors.cyan, colors.black, leftW - 2)
             else
-                drawMaterialWave(win, leftX + 2, waveY, leftW - 4, waveH, colors.black, btnList)
+                drawSubpixelWave(cv, leftX + 1, waveY, leftW - 2, waveH, btnList)
             end
         end
 
-        -- Material 3 可拖动播放进度条
-        drawMaterialProgress(win, btnList, leftX + 1, progY, leftW - 2, colors.gray)
+        -- 平滑 2×3 进度条 + 圆形拖块
+        drawSubProgress(cv, btnList, leftX + 1, progY, leftW - 2)
 
-        -- Material 3 音量滑块
-        drawMaterialVolume(win, btnList, leftX + 1, volY, leftW - 2, colors.gray)
+        -- LED 音量条
+        drawSubVolume(cv, btnList, leftX + 1, volY, leftW - 2, colors.gray)
 
-        local fabY = topY + bodyH - 2
-        local fabW = 7
-        local sideW = 3
-        local totalCtlW = sideW + 1 + fabW + 1 + sideW + 1 + 4
-        local cx = leftX + math.floor(math.max(0, leftW - totalCtlW) / 2)
-        drawPill(win, btnList, "prev",   cx,      fabY, sideW, "|<", colors.lightGray, colors.white)
-        drawPill(win, btnList, "toggle", cx + 4,  fabY, fabW,  isPlayingNow and "||" or "\16",
-            isPlayingNow and colors.orange or colors.lime, colors.green)
-        drawPill(win, btnList, "next",   cx + 12, fabY, sideW, ">|", colors.lightGray, colors.white)
-        drawPill(win, btnList, "stop",   cx + 16, fabY, 4,     tr("STP", "停"), colors.lightGray, colors.red)
+        -- 完全居中对称三键 + 真圆形播放/暂停 FAB（无停止键，严格双色零畸变）
+        local fabRow = topY + bodyH - (isTall and 3 or 2)
+        local fabColCenter = leftX + math.floor(leftW / 2)
+        local fabBg = (isCol and isPlayingNow) and colors.orange or colors.lime
+        drawCircularPlayFAB(cv, fabColCenter, fabRow, isTall, isPlayingNow, fabBg, colors.green)
+        btnList[#btnList + 1] = { id = "toggle", x1 = fabColCenter - 3, y1 = fabRow - 1, x2 = fabColCenter + 2, y2 = fabRow + 1 }
+        local sideOffset = isTall and 10 or 8
+        drawSubPill(cv, btnList, "prev", fabColCenter - sideOffset - 2, fabRow, 4, "|<", colors.lightGray, colors.white)
+        drawSubPill(cv, btnList, "next", fabColCenter + sideOffset - 2, fabRow, 4, ">|", colors.lightGray, colors.white)
 
-        -- ----- 右卡：Material 3 分类目录 / 播放列表容器 -----
-        local hasFolders = (#state.folders > 1)
-        local inFolderDir = (hasFolders and state.listView == "folders")
-        local vis = getVisibleSongIndices()
-        fillRect(win, rightX, topY, rightW, bodyH, colors.gray)
-
-        local listStartY = topY + 3
-        local listRows = math.max(3, bodyH - 5)
+        -- ----- 右卡：分类目录 / 播放列表（带平滑水平滑动过渡） -----
         local curPage, totalPages = 1, 1
-
-        if inFolderDir then
-            drawText(win, rightX + 2, topY + 1, tr("Folders", "分类目录"), colors.white, colors.gray)
-            local dirCnt = string.format("%d %s", #state.folders - 1, tr("dirs", "个分类"))
-            drawText(win, rightX + rightW - utf8Width(dirCnt) - 2, topY + 1, dirCnt, colors.cyan, colors.gray)
-            drawText(win, rightX + 1, topY + 2, string.rep("\140", rightW - 2), colors.lightGray, colors.gray)
-
-            totalPages = math.max(1, math.ceil(math.max(1, #state.folders) / listRows))
-            if state.folderPage > totalPages then state.folderPage = totalPages end
-            if state.folderPage < 1 then state.folderPage = 1 end
-            curPage = state.folderPage
-
-            local playFolder = (state.playing and state.songs[state.playingIdx]) and state.songs[state.playingIdx].folder or nil
-            local sIdx = (curPage - 1) * listRows + 1
-            local eIdx = math.min(#state.folders, sIdx + listRows - 1)
-            for fi = sIdx, eIdx do
-                local fName = state.folders[fi]
-                local rowY = listStartY + (fi - sIdx)
-                local isAct = (fName == state.folderFilter)
-                local isPlayDir = (playFolder ~= nil and fName == playFolder)
-                local rowBg = isAct and colors.blue or colors.gray
-                local fLbl = (fName == "ALL") and tr("All Tracks", "全部歌曲") or folderDisplayName(fName)
-                local fCnt = tostring(state.folderCounts[fName] or 0)
-
-                fillRect(win, rightX + 1, rowY, rightW - 2, 1, rowBg)
-                drawText(win, rightX + 2, rowY, isPlayDir and "\16" or (fName == "ALL" and "\4" or "+"),
-                    isPlayDir and colors.lime or (fName == "ALL" and colors.cyan or colors.yellow), rowBg)
-                drawText(win, rightX + 4, rowY, fLbl,
-                    isPlayDir and colors.lime or (isAct and colors.yellow or colors.white),
-                    rowBg, rightW - #fCnt - 7)
-                drawText(win, rightX + rightW - #fCnt - 2, rowY, fCnt, colors.brown, rowBg)
-                table.insert(btnList, { id = "fld_open_" .. fi, x1 = rightX + 1, y1 = rowY, x2 = rightX + rightW - 2, y2 = rowY })
-            end
+        cv:setClip(rightX, topY, rightX + rightW - 1, topY + bodyH - 2)
+        local ls = state.listSlide
+        if ls and ls.active then
+            local p = math.min(1, math.max(0, (nowClock - ls.start) / (ls.dur or 0.28)))
+            local ease = 1 - ((1 - p) ^ 3)
+            local outOff = math.floor(-ls.dir * ease * rightW + 0.5)
+            local inOff  = math.floor(ls.dir * (1 - ease) * rightW + 0.5)
+            drawRightPanelContent(cv, ls.from, outOff, rightX, topY, rightW, bodyH, isRemote, isCol, nil)
+            curPage, totalPages = drawRightPanelContent(cv, ls.to, inOff, rightX, topY, rightW, bodyH, isRemote, isCol, (p > 0.7) and btnList or nil)
+            if p >= 1 then ls.active = false end
         else
-            drawText(win, rightX + 2, topY + 1, tr("Up Next", "播放列表"), colors.white, colors.gray)
-            local cntStr = (hasFolders and state.folderFilter ~= "ALL")
-                and string.format("%d/%d", #vis, #state.songs)
-                or tostring(#state.songs)
-            drawText(win, rightX + rightW - #cntStr - 2, topY + 1, cntStr, colors.brown, colors.gray)
-
-            if hasFolders then
-                local fy = topY + 2
-                local backW = 8
-                drawPill(win, btnList, "fld_back", rightX + 1, fy, backW, tr("< Dirs", "< 分类"), colors.lightGray, colors.yellow)
-                drawPill(win, btnList, "fld_prev", rightX + rightW - 8, fy, 3, "\17", colors.lightGray, colors.white)
-                drawPill(win, btnList, "fld_next", rightX + rightW - 4, fy, 3, "\16", colors.lightGray, colors.white)
-                local fl = folderDisplayName(state.folderFilter)
-                local midW = math.max(4, rightW - backW - 11)
-                drawPill(win, btnList, "fld_back", rightX + 2 + backW, fy, midW, fl, colors.cyan, colors.black)
-            else
-                drawText(win, rightX + 1, topY + 2, string.rep("\140", rightW - 2), colors.lightGray, colors.gray)
-            end
-
-            totalPages = math.max(1, math.ceil(math.max(1, #vis) / listRows))
-            if state.page > totalPages then state.page = totalPages end
-            if state.page < 1 then state.page = 1 end
-            curPage = state.page
-
-            if #vis == 0 then
-                drawText(win, rightX + 2, listStartY + 1,
-                    isRemote and tr("Waiting Host...", "等待同步歌单...") or tr("No tracks in folder", "当前文件夹暂无曲目"),
-                    colors.brown, colors.gray, rightW - 4)
-            else
-                local sIdx = (curPage - 1) * listRows + 1
-                local eIdx = math.min(#vis, sIdx + listRows - 1)
-                for vi = sIdx, eIdx do
-                    local i = vis[vi]
-                    local song = state.songs[i]
-                    local rowY = listStartY + (vi - sIdx)
-                    local isSel = (i == state.selectedIdx)
-                    local isPlay = (state.playing and i == state.playingIdx)
-                    local rowBg = isSel and colors.blue or colors.gray
-                    local cTxt, cBg, cFg = getSongChip(song)
-
-                    fillRect(win, rightX + 1, rowY, rightW - 2, 1, rowBg)
-                    drawText(win, rightX + 2, rowY, isPlay and "\16" or "\7",
-                        isPlay and colors.lime or colors.lightGray, rowBg)
-                    drawText(win, rightX + 4, rowY, song.name,
-                        isPlay and colors.lime or (isSel and colors.yellow or colors.white),
-                        rowBg, rightW - 9)
-                    drawText(win, rightX + rightW - utf8Width(cTxt) - 2, rowY, cTxt, cFg, isSel and colors.blue or cBg)
-
-                    table.insert(btnList, { id = "song_" .. i, x1 = rightX + 1, y1 = rowY, x2 = rightX + rightW - 2, y2 = rowY })
-                end
-            end
+            curPage, totalPages = drawRightPanelContent(cv, state.listView, 0, rightX, topY, rightW, bodyH, isRemote, isCol, btnList)
         end
+        cv:clearClip()
 
-        -- 右下极简分页胶囊
+        -- 右下分页胶囊
         local navY = topY + bodyH - 1
-        drawPill(win, btnList, "prev_p", rightX + 1, navY, 4, "\17",
+        drawSubPill(cv, btnList, "prev_p", rightX + 1, navY, 4, "\17",
             curPage > 1 and colors.lightGray or colors.gray,
             curPage > 1 and colors.white or colors.brown)
         local pStr = string.format("%d / %d", curPage, totalPages)
-        drawText(win, rightX + math.floor((rightW - #pStr) / 2), navY, pStr, colors.brown, colors.gray)
-        drawPill(win, btnList, "next_p", rightX + rightW - 5, navY, 4, "\16",
+        cv:drawText(rightX + math.floor((rightW - #pStr) / 2), navY, pStr, colors.brown, colors.gray)
+        drawSubPill(cv, btnList, "next_p", rightX + rightW - 5, navY, 4, "\16",
             curPage < totalPages and colors.lightGray or colors.gray,
             curPage < totalPages and colors.white or colors.brown)
-
-        -- 底部极简提示条
-        local hint = tr("Space:Play  Left/Right:Track  T:Theme  Q:Quit", "空格:播放/暂停  左右:切歌  T:莫奈换色  Q:退出")
-        drawText(win, math.max(2, math.floor((w - utf8Width(hint)) / 2) + 1), h, hint, colors.brown, colors.black, w - 2)
-        return
-    end
-
-    -- ========================================================
-    -- B. 窄屏 / 方屏显示器 / Pixel 口袋电脑风格布局
-    -- ========================================================
-    -- Android 极简顶栏（第 1 行，左右 1 格对称留白）
-    fillRect(win, 1, 1, w, 1, colors.black)
-    drawText(win, 2, 1, "\14", colors.lime, colors.black)
-    local tName = CONFIG.ENABLE_CN_UI and themeObj.cn or themeObj.name
-    local tW = math.max(6, utf8Width(tName) + 2)
-    local curSpd = SPEED_PRESETS[state.speedIdx] or 1.0
-    local spdLbl = string.format("%.2gx", curSpd)
-    if not string.find(spdLbl, "%.") then spdLbl = string.format("%.1fx", curSpd) end
-    local spdW = 6
-    drawText(win, 4, 1, tr("Pixel Music", "Pixel 音乐"), colors.white, colors.black, math.max(4, w - tW - spdW - 6))
-    table.insert(btnList, { id = "title_egg", x1 = 2, y1 = 1, x2 = math.min(15, w - tW - spdW - 2), y2 = 1 })
-    drawPill(win, btnList, "speed", w - tW - spdW - 1, 1, spdW, spdLbl,
-        curSpd ~= 1.0 and colors.cyan or colors.lightGray, curSpd ~= 1.0 and colors.black or colors.white)
-    drawPill(win, btnList, "theme", w - tW, 1, tW, tName, colors.blue, colors.yellow)
-
-    if state.pocketTab == "player" then
-        -- ----- 手机 / 方屏页 1：Pixel 正在播放主卡片（留白呼吸感布局）-----
-        local airy = (h >= 22)
-        local fabY  = airy and (h - 4) or (h - 4)
-        local volY  = airy and (fabY - 2) or (fabY - 1)
-        local progY = airy and (volY - 2) or (volY - 1)
-        local infoY = airy and (progY - 3) or (progY - 2)
-        local artY  = 3
-        local artH  = math.max(4, infoY - artY - 1)
-
-        -- 莫奈频谱 / 唱片视觉卡片
-        fillRect(win, 2, artY, w - 2, artH, colors.gray)
-        if not isRemote then
-            drawMaterialWave(win, 3, artY + 1, w - 4, artH - 2, colors.black, btnList)
-        else
-            fillRect(win, 3, artY + 1, w - 4, artH - 2, colors.blue)
-            local midY = artY + 1 + math.floor((artH - 3) / 2)
-            local badge = state.hostSynced and (isPlayingNow and "\14  PLAYING  \14" or "\14  PIXEL AUDIO") or "SEARCHING HOST..."
-            drawText(win, 3 + math.floor(math.max(0, (w - 4) - #badge) / 2), midY, badge,
-                state.hostSynced and colors.lime or colors.orange, colors.blue, w - 4)
-        end
-
-        -- 歌曲标题 + 左右对齐状态副标题
-        drawText(win, 2, infoY, curName, state.playing and colors.white or colors.brown, colors.black, w - 2)
-        local isEggNow = (state.eggMsg ~= nil and os.clock() < (state.eggUntil or 0))
-        local stDotCol = isEggNow and colors.yellow or (isPlayingNow and colors.lime or (state.paused and colors.orange or colors.brown))
-        local curSongObj = state.songs[state.playingIdx]
-        local curFolderTag = (curSongObj and curSongObj.folder and curSongObj.folder ~= "Default") and (" [" .. curSongObj.folder .. "]") or ""
-        local stTxt = "\7 " .. getStatusText() .. curFolderTag
-        local idxTxt = "0 / 0"
-        if #state.songs > 0 then
-            if state.folderFilter ~= "ALL" then
-                local visP = getVisibleSongIndices()
-                local vPos = 1
-                for vi, idx in ipairs(visP) do if idx == state.playingIdx then vPos = vi break end end
-                idxTxt = string.format("%d / %d", vPos, #visP)
-            else
-                idxTxt = string.format("%d / %d", state.playingIdx, #state.songs)
-            end
-        end
-        if isEggNow then
-            drawText(win, 2, infoY + 1, stTxt, stDotCol, colors.black, w - 2)
-        else
-            drawText(win, 2, infoY + 1, stTxt, stDotCol, colors.black, math.max(4, w - #idxTxt - 4))
-            drawText(win, w - #idxTxt, infoY + 1, idxTxt, colors.brown, colors.black)
-        end
-
-        -- Material 3 可拖动播放进度条
-        drawMaterialProgress(win, btnList, 2, progY, w - 2, colors.black)
-
-        -- Material 3 可点击音量滑块
-        drawMaterialVolume(win, btnList, 2, volY, w - 2, colors.black)
-
-        -- 标志性大号 Material You 播放 FAB + 对称辅控胶囊
-        local wideCtl = (w >= 34)
-        local sideW = wideCtl and 6 or 4
-        local skipW = wideCtl and 4 or 3
-        local fabW  = 8
-        local gap   = wideCtl and 2 or 1
-        local midW  = skipW + gap + fabW + gap + skipW
-        local cx    = math.floor((w - midW) / 2) + 1
-
-        drawPill(win, btnList, "mode",   2,                      fabY + 1, sideW, modeLbl, colors.gray, colors.yellow)
-        drawPill(win, btnList, "prev",   cx,                     fabY + 1, skipW, "|<", colors.gray, colors.white)
-        drawPill(win, btnList, "toggle", cx + skipW + gap,       fabY,     fabW,  isPlayingNow and "||" or "\16",
-            isPlayingNow and colors.orange or colors.lime, colors.green, 3)
-        drawPill(win, btnList, "next",   cx + skipW + gap + fabW + gap, fabY + 1, skipW, ">|", colors.gray, colors.white)
-        drawPill(win, btnList, "stop",   w - sideW,              fabY + 1, sideW, tr("STP", "停"), colors.gray, colors.red)
     else
-        -- ----- 手机 / 方屏页 2：Material 3 分类目录 / 播放列表页 -----
-        local hasFolders = (#state.folders > 1)
-        local inFolderDir = (hasFolders and state.listView == "folders")
-        local listTop = 3
-        local curPage, totalPages = 1, 1
+        -- ----- 窄屏 / 口袋电脑布局（带播放页 ↔ 歌单页水平滑动过渡） -----
+        cv:drawText(2, 1, "\14", colors.lime, colors.black)
+        cv:drawText(4, 1, getClockStr(), colors.brown, colors.black)
+        local tLbl = CONFIG.ENABLE_CN_UI and themeObj.cn or themeObj.name
+        local tW = math.max(6, utf8Width(tLbl) + 2)
+        drawSubPill(cv, btnList, "theme", w - tW, 1, tW, tLbl, colors.lightGray, colors.white)
 
-        if inFolderDir then
-            fillRect(win, 2, listTop, w - 2, 1, colors.blue)
-            drawText(win, 3, listTop, tr("Folders", "分类目录"), colors.white, colors.blue)
-            local dirCnt = string.format("%d%s", #state.folders - 1, tr(" dirs", "个分类"))
-            drawText(win, w - utf8Width(dirCnt) - 1, listTop, dirCnt, colors.cyan, colors.blue)
-            listTop = 4
-
-            local listRows = math.max(3, h - listTop - 3)
-            totalPages = math.max(1, math.ceil(math.max(1, #state.folders) / listRows))
-            if state.folderPage > totalPages then state.folderPage = totalPages end
-            if state.folderPage < 1 then state.folderPage = 1 end
-            curPage = state.folderPage
-
-            fillRect(win, 2, listTop, w - 2, listRows, colors.gray)
-            local playFolder = (state.playing and state.songs[state.playingIdx]) and state.songs[state.playingIdx].folder or nil
-            local sIdx = (curPage - 1) * listRows + 1
-            local eIdx = math.min(#state.folders, sIdx + listRows - 1)
-            for fi = sIdx, eIdx do
-                local fName = state.folders[fi]
-                local rowY = listTop + (fi - sIdx)
-                local isAct = (fName == state.folderFilter)
-                local isPlayDir = (playFolder ~= nil and fName == playFolder)
-                local rowBg = isAct and colors.blue or colors.gray
-                local fLbl = (fName == "ALL") and tr("All Tracks", "全部歌曲") or folderDisplayName(fName)
-                local fCnt = tostring(state.folderCounts[fName] or 0)
-
-                fillRect(win, 2, rowY, w - 2, 1, rowBg)
-                drawText(win, 3, rowY, isPlayDir and "\16" or (fName == "ALL" and "\4" or "+"),
-                    isPlayDir and colors.lime or (fName == "ALL" and colors.cyan or colors.yellow), rowBg)
-                drawText(win, 5, rowY, fLbl,
-                    isPlayDir and colors.lime or (isAct and colors.yellow or colors.white),
-                    rowBg, w - #fCnt - 7)
-                drawText(win, w - #fCnt - 1, rowY, fCnt, colors.brown, rowBg)
-                table.insert(btnList, { id = "fld_open_" .. fi, x1 = 2, y1 = rowY, x2 = w - 1, y2 = rowY })
-            end
-
-            local navY = listTop + listRows
-            drawPill(win, btnList, "prev_p", 2,     navY, 4, "\17", colors.lightGray, colors.white)
-            local pStr = string.format("%d/%d", curPage, totalPages)
-            drawText(win, math.floor((w - #pStr) / 2) + 1, navY, pStr, colors.brown, colors.black)
-            drawPill(win, btnList, "next_p", w - 4, navY, 4, "\16", colors.lightGray, colors.white)
+        cv:setClip(1, 2, w, h - 1)
+        local ps = state.pocketSlide
+        if ps and ps.active then
+            local p = math.min(1, math.max(0, (nowClock - ps.start) / (ps.dur or 0.28)))
+            local ease = 1 - ((1 - p) ^ 3)
+            local outOff = math.floor(-ps.dir * ease * w + 0.5)
+            local inOff  = math.floor(ps.dir * (1 - ease) * w + 0.5)
+            drawPocketView(cv, ps.from, outOff, w, h, curName, isPlayingNow, isRemote, isCol, nil)
+            drawPocketView(cv, ps.to, inOff, w, h, curName, isPlayingNow, isRemote, isCol, (p > 0.7) and btnList or nil)
+            if p >= 1 then ps.active = false end
         else
-            local vis = getVisibleSongIndices()
-            if hasFolders then
-                local backW = 8
-                drawPill(win, btnList, "fld_back", 2, listTop, backW, tr("< Dirs", "< 分类"), colors.lightGray, colors.yellow)
-                local fTitle = folderDisplayName(state.folderFilter) .. " (" .. #vis .. ")"
-                drawPill(win, btnList, "fld_next", 3 + backW, listTop, math.max(4, w - backW - 3), fTitle, colors.cyan, colors.black)
-                listTop = 4
-            end
-            local listRows = math.max(3, h - listTop - 3)
-            totalPages = math.max(1, math.ceil(math.max(1, #vis) / listRows))
-            if state.page > totalPages then state.page = totalPages end
-            if state.page < 1 then state.page = 1 end
-            curPage = state.page
-
-            fillRect(win, 2, listTop, w - 2, listRows, colors.gray)
-            if #vis == 0 then
-                drawText(win, 3, listTop + 1, isRemote and tr("Tap Sync below", "点击下方同步歌单") or tr("No tracks in folder", "当前文件夹暂无曲目"), colors.brown, colors.gray, w - 4)
-            else
-                local sIdx = (curPage - 1) * listRows + 1
-                local eIdx = math.min(#vis, sIdx + listRows - 1)
-                for vi = sIdx, eIdx do
-                    local i = vis[vi]
-                    local rowY = listTop + (vi - sIdx)
-                    local isSel = (i == state.selectedIdx)
-                    local isPlay = (state.playing and i == state.playingIdx)
-                    local rowBg = isSel and colors.blue or colors.gray
-                    fillRect(win, 2, rowY, w - 2, 1, rowBg)
-                    drawText(win, 3, rowY, isPlay and "\16" or "\7", isPlay and colors.lime or colors.lightGray, rowBg)
-                    drawText(win, 5, rowY, state.songs[i].name,
-                        isPlay and colors.lime or (isSel and colors.yellow or colors.white), rowBg, w - 6)
-                    table.insert(btnList, { id = "song_" .. i, x1 = 2, y1 = rowY, x2 = w - 1, y2 = rowY })
-                end
-            end
-
-            local navY = listTop + listRows
-            drawPill(win, btnList, "prev_p", 2,     navY, 4, "\17", colors.lightGray, colors.white)
-            local pStr = string.format("%d/%d", curPage, totalPages)
-            drawText(win, math.floor((w - #pStr) / 2) + 1, navY, pStr, colors.brown, colors.black)
-            drawPill(win, btnList, "next_p", w - 4, navY, 4, "\16", colors.lightGray, colors.white)
+            drawPocketView(cv, state.pocketTab, 0, w, h, curName, isPlayingNow, isRemote, isCol, btnList)
         end
+        cv:clearClip()
+
+        local nw1 = math.floor(w * 0.36)
+        local nw2 = math.floor(w * 0.36)
+        local nw3 = w - nw1 - nw2
+        local pAct = (state.pocketTab == "player")
+        drawSubPill(cv, btnList, "ptab_player", 1,            h, nw1, tr("Player", "播放"),
+            pAct and colors.blue or colors.gray, pAct and colors.lime or colors.brown)
+        drawSubPill(cv, btnList, "ptab_list",   1 + nw1,      h, nw2, tr("Queue", "歌单"),
+            (not pAct) and colors.blue or colors.gray, (not pAct) and colors.lime or colors.brown)
+        drawSubPill(cv, btnList, "scan",        1 + nw1 + nw2, h, nw3, isRemote and tr("Sync", "同步") or tr("Scan", "刷新"),
+            colors.gray, colors.brown)
     end
 
-    -- Android Material 3 单行底部胶囊导航栏（去掉多余顶灰条，留出上方呼吸感）
-    local nw1 = math.floor(w * 0.36)
-    local nw2 = math.floor(w * 0.36)
-    local nw3 = w - nw1 - nw2
-    local pAct = (state.pocketTab == "player")
-    drawPill(win, btnList, "ptab_player", 1,            h, nw1, tr("Player", "播放"),
-        pAct and colors.blue or colors.gray, pAct and colors.lime or colors.brown)
-    drawPill(win, btnList, "ptab_list",   1 + nw1,      h, nw2, tr("Queue", "歌单"),
-        (not pAct) and colors.blue or colors.gray, (not pAct) and colors.lime or colors.brown)
-    drawPill(win, btnList, "scan",        1 + nw1 + nw2, h, nw3, isRemote and tr("Sync", "同步") or tr("Scan", "刷新"),
-        colors.gray, colors.cyan)
+    cv:flush(win, cache)
 end
 
--- [远程无线音箱：Nest Hub 极简莫奈大屏模式]
-local function renderReceiver(win, w, h, btnList)
-    win.setBackgroundColor(colors.black)
-    win.setTextColor(colors.white)
-    win.clear()
-
-    local themeObj = THEMES[state.themeIdx]
-    fillRect(win, 1, 1, w, 1, colors.black)
-    drawText(win, 2, 1, "\14 " .. tr("Pixel Speaker", "Pixel 无线音箱"), colors.white, colors.black, w - 16)
+-- [远程无线音箱：2×3 高精 Nest Hub 大屏模式]
+local function renderReceiver(win, w, h, btnList, cache)
+    local cv = PixelCanvas.new(w, h)
+    local themeObj = THEMES[state.themeIdx] or THEMES[1]
+    cv:drawText(2, 1, "\14 " .. tr("Pixel Speaker", "Pixel 无线音箱"), colors.white, colors.black, w - 16)
     local tLbl = CONFIG.ENABLE_CN_UI and themeObj.cn or themeObj.name
-    drawPill(win, btnList, "theme", w - 13, 1, 6, tLbl, colors.blue, colors.yellow)
-    drawPill(win, btnList, "scan",  w - 6,  1, 6, tr("Scan", "刷新"), colors.lightGray, colors.white)
+    drawSubPill(cv, btnList, "theme", w - 13, 1, 6, tLbl, colors.lightGray, colors.white)
+    drawSubPill(cv, btnList, "scan",  w - 6,  1, 6, tr("Scan", "刷新"), colors.lightGray, colors.white)
 
     local padX = (w >= 36) and 2 or 1
     local cardW = w - (padX - 1) * 2
-
-    -- 曲目与信号状态卡
-    fillRect(win, padX, 3, cardW, 3, colors.gray)
-    drawText(win, padX + 2, 4, tostring(state.nowTitle), colors.yellow, colors.gray, cardW - 14)
+    cv:drawRoundCard(padX, 3, cardW, 4, colors.gray, colors.lightGray)
+    cv:drawText(padX + 2, 4, marqueeText(tostring(state.nowTitle), cardW - 14, os.clock()), colors.white, colors.gray, cardW - 14)
     local sigTxt = wirelessModem and ("CH:" .. CONFIG.WIRELESS_CHANNEL) or tr("NO MODEM", "无无线猫")
-    drawPill(win, nil, nil, padX + cardW - utf8Width(sigTxt) - 3, 4, utf8Width(sigTxt) + 2, sigTxt,
-        wirelessModem and colors.blue or colors.red,
-        wirelessModem and colors.lime or colors.green)
+    drawSubPill(cv, nil, nil, padX + cardW - utf8Width(sigTxt) - 3, 4, utf8Width(sigTxt) + 2, sigTxt,
+        wirelessModem and colors.blue or colors.red, wirelessModem and colors.lime or colors.green)
 
-    -- 全宽莫奈 EQ 频谱画布
     local specY = 7
-    local specH = math.max(4, h - 10)
-    fillRect(win, padX, specY, cardW, specH, colors.gray)
-    drawMaterialWave(win, padX + 1, specY + 1, cardW - 2, specH - 2, colors.black)
-
-    -- 底部音量滑块
-    drawMaterialVolume(win, btnList, padX, h - 1, cardW, colors.black)
+    local specH = math.max(4, h - 9)
+    cv:drawRoundCard(padX, specY, cardW, specH + 1, colors.gray, colors.lightGray)
+    drawSubpixelWave(cv, padX + 1, specY + 1, cardW - 2, specH - 2, btnList)
+    drawSubVolume(cv, btnList, padX, h - 1, cardW, colors.black)
+    cv:flush(win, cache)
 end
 
 local function renderTo(key, target, renderFn)
     if not target then return end
     pcall(function()
-        local win, w, h = getBuffer(key, target)
+        local win, w, h, cache = getBuffer(key, target)
         win.setVisible(false)
         local btns = {}
-        renderFn(win, w, h, btns)
+        renderFn(win, w, h, btns, cache)
         win.setVisible(true)
         if key == "term" then
             state.termBtns = btns
@@ -1600,7 +2668,7 @@ local function drawTermStandby()
         term.setTextColor(colors.lime)
         term.clear()
         term.setCursorPos(2, 2)
-        term.write("Pixel Music  [Monitor Only]")
+        term.write("Pixel Music 2.3  [Monitor Only]")
         term.setTextColor(colors.cyan)
         term.setCursorPos(2, 4)
         term.write("Monitor : " .. tostring(monitorName or "none"))
@@ -1615,11 +2683,21 @@ local function drawTermStandby()
         term.write("Track   : " .. utf8Truncate(title, 36))
         term.setTextColor(colors.brown)
         term.setCursorPos(2, 8)
-        term.write("Keys: [Q] Quit  [T] Theme  [L] Lang")
+        term.write("Keys: [Q] Quit  [T] Theme  [L] Lang  [G] Wave")
     end)
 end
 
 local function drawUI()
+    -- 自动随歌取色检测：歌名变化时自动触发 0.5 秒平滑调色板渐变
+    local themeObj = THEMES[state.themeIdx] or THEMES[1]
+    if themeObj.auto then
+        local curSong = state.songs[state.playingIdx]
+        local activeTitle = (state.playing and (curSong and curSong.name or state.nowTitle)) or ""
+        if activeTitle ~= state.lastPalSong then
+            state.lastPalSong = activeTitle
+            triggerPaletteMorph(false)
+        end
+    end
     local fn = (role == "receiver") and renderReceiver or renderHostOrRemote
     if monitor and CONFIG.MONITOR_ONLY then
         renderTo("monitor", monitor, fn)
@@ -1708,19 +2786,20 @@ local function playBufferOnSpeakers(buffer)
     local hwVol = math.min(3.0, state.volume)
     local curSpd = SPEED_PRESETS[state.speedIdx] or 1.0
     local playBuf = applyPcmBoost(applyPcmSpeed(buffer, curSpd), state.volume)
-    local slices = 3
+    local vizBuf = activeVizBuf or playBuf
+    local vizDur = math.max(0.08, #vizBuf / 48000)
+    local stepSec = 0.075
+    local slices = math.max(1, math.min(24, math.floor(vizDur / stepSec + 0.5)))
     local curSlice = 1
-    updateSpectrumFromPCM(playBuf, curSlice, slices)
-    drawUI()
 
     if #speakers == 0 then
+        activeVizBuf = playBuf
         local dur = math.max(0.05, #playBuf / 48000)
-        local stepDur = dur / slices
-        for s = 1, slices do
-            if s > 1 then
-                updateSpectrumFromPCM(playBuf, s, slices)
-                drawUI()
-            end
+        local nSl = math.max(1, math.min(24, math.floor(dur / stepSec + 0.5)))
+        local stepDur = dur / nSl
+        for s = 1, nSl do
+            updateSpectrumFromPCM(playBuf, s, nSl)
+            drawUI()
             local t = os.startTimer(stepDur)
             while true do
                 local ev, p1 = os.pullEvent()
@@ -1745,8 +2824,11 @@ local function playBufferOnSpeakers(buffer)
         end
     end
 
+    updateSpectrumFromPCM(vizBuf, curSlice, slices)
+    drawUI()
+
     local retryTimer = next(pending) ~= nil and os.startTimer(0.5) or nil
-    local animTimer  = next(pending) ~= nil and os.startTimer(0.10) or nil
+    local animTimer  = next(pending) ~= nil and os.startTimer(stepSec) or nil
     while next(pending) ~= nil do
         local ev, p1 = os.pullEvent()
         if ev == "speaker_audio_empty" and pending[p1] then
@@ -1755,10 +2837,10 @@ local function playBufferOnSpeakers(buffer)
                 pending[p1] = nil
             end
         elseif ev == "timer" and p1 == animTimer then
-            curSlice = (curSlice % slices) + 1
-            updateSpectrumFromPCM(playBuf, curSlice, slices)
+            if curSlice < slices then curSlice = curSlice + 1 end
+            updateSpectrumFromPCM(vizBuf, curSlice, slices)
             drawUI()
-            animTimer = os.startTimer(0.10)
+            animTimer = os.startTimer(stepSec)
         elseif ev == "timer" and p1 == retryTimer then
             for name, sp in pairs(pending) do
                 local ok, accepted = pcall(sp.playAudio, playBuf, hwVol)
@@ -1775,6 +2857,7 @@ local function playBufferOnSpeakers(buffer)
             end
         end
     end
+    activeVizBuf = playBuf
     return true
 end
 
@@ -2260,34 +3343,15 @@ end
 local function handleButtonClick(id)
     if id == "theme" then
         state.themeIdx = (state.themeIdx % #THEMES) + 1
-        buffers = {}
-        applyAllPalettes()
-        if monitor then
-            pcall(function()
-                monitor.setBackgroundColor(colors.black)
-                monitor.clear()
-            end)
-        end
-        pcall(function()
-            term.current().setBackgroundColor(colors.black)
-            term.current().clear()
-        end)
+        local curSong = state.songs[state.playingIdx]
+        state.lastPalSong = (state.playing and (curSong and curSong.name or state.nowTitle)) or ""
+        triggerPaletteMorph(false)
         drawUI()
         return
     elseif id == "wave_egg" then
-        local now = os.clock()
-        if now - (state.waveTapTime or 0) <= 1.2 then
-            state.waveTapCnt = (state.waveTapCnt or 0) + 1
-        else
-            state.waveTapCnt = 1
-        end
-        state.waveTapTime = now
-        if state.waveTapCnt >= 3 then
-            state.waveTapCnt = 0
-            state.waveStyle = ((state.waveStyle or 1) % 3) + 1
-            state.waveBadgeUntil = now + 1.8
-            drawUI()
-        end
+        state.waveStyle = ((state.waveStyle or 1) % 4) + 1
+        state.waveBadgeUntil = os.clock() + 1.8
+        drawUI()
         return
     elseif id == "title_egg" then
         local now = os.clock()
@@ -2327,38 +3391,73 @@ local function handleButtonClick(id)
         drawUI()
         return
     elseif id == "ptab_player" then
-        state.pocketTab = "player"
-        drawUI()
+        if state.pocketTab ~= "player" then
+            state.pocketSlide = { active = true, start = os.clock(), dur = 0.28, dir = -1, from = state.pocketTab, to = "player" }
+            state.pocketTab = "player"
+            drawUI()
+        end
         return
     elseif id == "ptab_list" then
-        state.pocketTab = "list"
-        drawUI()
+        if state.pocketTab ~= "list" then
+            state.pocketSlide = { active = true, start = os.clock(), dur = 0.28, dir = 1, from = state.pocketTab, to = "list" }
+            state.pocketTab = "list"
+            drawUI()
+        end
+        return
+    elseif id == "fld_up" then
+        if (state.browsePath or "") ~= "" then
+            state.browsePath = folderParentPath(state.browsePath)
+            state.folderPage = 1
+            state.listSlide = { active = true, start = os.clock(), dur = 0.24, dir = -1, from = "folders", to = "folders" }
+            state.listView = "folders"
+            drawUI()
+        end
         return
     elseif id == "fld_back" then
-        if #state.folders > 1 then
+        if #state.folders > 1 and state.listView ~= "folders" then
+            state.listSlide = { active = true, start = os.clock(), dur = 0.28, dir = -1, from = state.listView, to = "folders" }
             state.listView = "folders"
             drawUI()
         end
         return
     elseif id == "fld_prev" then
         cycleFolder(-1)
+        state.folderFilterRecursive = false
         state.listView = "songs"
         drawUI()
         return
     elseif id == "fld_next" then
         cycleFolder(1)
+        state.folderFilterRecursive = false
         state.listView = "songs"
         drawUI()
         return
     elseif id:sub(1, 9) == "fld_open_" then
         local fi = tonumber(id:sub(10))
-        if fi and state.folders[fi] then
-            state.folderFilter = state.folders[fi]
-            state.listView = "songs"
-            state.page = 1
-            local vis = getVisibleSongIndices()
-            if #vis > 0 then state.selectedIdx = vis[1] end
-            drawUI()
+        local entries = state.dirEntries
+        if (not entries) or #entries == 0 then entries = getBrowseEntries(state.browsePath or "") end
+        local ent = fi and entries[fi] or nil
+        if ent then
+            if ent.kind == "dir" then
+                -- 含子文件夹（例如 歌手 -> 专辑）：钻入下一级目录
+                state.browsePath = ent.path
+                state.folderPage = 1
+                state.listSlide = { active = true, start = os.clock(), dur = 0.24, dir = 1, from = "folders", to = "folders" }
+                state.listView = "folders"
+                drawUI()
+            else
+                -- 叶子目录 / 全部歌曲 / 歌手全部：进入曲目列表
+                state.folderFilter = ent.path
+                state.folderFilterRecursive = (ent.recursive == true)
+                if state.listView ~= "songs" then
+                    state.listSlide = { active = true, start = os.clock(), dur = 0.28, dir = 1, from = state.listView, to = "songs" }
+                end
+                state.listView = "songs"
+                state.page = 1
+                local vis = getVisibleSongIndices()
+                if #vis > 0 then state.selectedIdx = vis[1] end
+                drawUI()
+            end
         end
         return
     elseif id:sub(1, 8) == "fld_set_" then
@@ -2559,7 +3658,7 @@ local function uiAndNetworkLoop()
             elseif p1 == keys.l then
                 handleButtonClick("lang")
             elseif p1 == keys.g then
-                state.waveStyle = ((state.waveStyle or 1) % 3) + 1
+                state.waveStyle = ((state.waveStyle or 1) % 4) + 1
                 state.waveBadgeUntil = os.clock() + 1.8
                 drawUI()
             elseif role ~= "receiver" then
@@ -2733,7 +3832,7 @@ local function runBootAnimation()
             local filled = math.min(pW, math.floor((frame / totalFrames) * pW + 0.5))
             for i = 1, pW do
                 local col = (i <= filled) and ((frame == 15 and i == filled) and colors.red or colors.lime) or colors.lightGray
-                drawText(win, px + i - 1, midY + 2, "`", col, colors.black)
+                drawText(win, px + i - 1, midY + 2, "\140", col, colors.black)
             end
         end
     end
@@ -2775,10 +3874,46 @@ end
 applyAllPalettes()
 runBootAnimation()
 drawUI()
+local function animLoop()
+    local lastUiTick = os.clock()
+    while state.running do
+        local t = os.startTimer(0.05) -- 20 FPS (CC 1 tick = 50ms)
+        while state.running do
+            local ev, p1 = os.pullEvent("timer")
+            if p1 == t then break end
+        end
+        if not state.running then break end
+        local now = os.clock()
+        local isLive = (state.playing and not state.paused)
+        if isLive then
+            state.animPhase = (state.animPhase or 0) + 0.22
+            state.beatPulse = math.max(0, (state.beatPulse or 0) - 0.14)
+        else
+            state.beatPulse = math.max(0, (state.beatPulse or 0) - 0.20)
+        end
+
+        -- 0.5s 调色板平滑渐变 + 节拍微呼吸（纯改调色板，零重绘开销）
+        stepPaletteAnim(now)
+
+        -- 仅在滑动过渡期间保持 20 FPS 刷帧；播放时每 0.2s 刷一次跑马灯/黑胶/时钟（配合脏行 diff 极省性能）
+        local sliding = (state.listSlide and state.listSlide.active) or (state.pocketSlide and state.pocketSlide.active)
+        if sliding then
+            drawUI()
+            lastUiTick = now
+        elseif isLive and (now - lastUiTick) >= 0.20 then
+            drawUI()
+            lastUiTick = now
+        elseif (not isLive) and (now - lastUiTick) >= 5.0 then
+            drawUI()
+            lastUiTick = now
+        end
+    end
+end
+
 if role == "host" then
-    parallel.waitForAny(hostAudioLoop, uiAndNetworkLoop)
+    parallel.waitForAny(hostAudioLoop, uiAndNetworkLoop, animLoop)
 else
-    uiAndNetworkLoop()
+    parallel.waitForAny(uiAndNetworkLoop, animLoop)
 end
 
 restorePalette(term.current())
