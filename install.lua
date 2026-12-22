@@ -46,41 +46,54 @@ local function clearHeader(subtitle)
     term.setTextColor(colors.white)
 end
 
-local function downloadFile(remotePath, localPath, preserveIfExists)
+local function downloadFile(remotePath, localPath, preserveIfExists, isOptional)
     local dst = localPath or remotePath
     if preserveIfExists and fs.exists(dst) then
         term.setTextColor(colors.yellow)
         print("  [Skip] " .. dst .. " (kept existing)")
-        return true
+        return true, false
+    end
+    term.setTextColor(colors.cyan)
+    write("  [Get ] " .. dst .. " ... ")
+    -- Always use binary mode (3rd arg = true) so UTF-8 Lua files and binary .dfpwm tapes are never corrupted
+    local res, err = http.get(BASE_URL .. urlEncodePath(remotePath), nil, true)
+    if not res then
+        if isOptional then
+            term.setTextColor(colors.orange)
+            print("SKIP (" .. tostring(err) .. ")")
+            return true, true
+        end
+        term.setTextColor(colors.red)
+        print("FAIL (" .. tostring(err) .. ")")
+        return false, false
+    end
+    local body = res.readAll()
+    res.close()
+    if not body or #body == 0 then
+        if isOptional then
+            term.setTextColor(colors.orange)
+            print("SKIP (empty)")
+            return true, true
+        end
+        term.setTextColor(colors.red)
+        print("FAIL (empty response)")
+        return false, false
     end
     local parent = fs.getDir(dst)
     if parent and parent ~= "" and not fs.exists(parent) then
         fs.makeDir(parent)
     end
-    if fs.exists(dst) then
-        fs.delete(dst)
-    end
-    term.setTextColor(colors.cyan)
-    write("  [Get ] " .. dst .. " ... ")
-    local res, err = http.get(BASE_URL .. urlEncodePath(remotePath))
-    if not res then
-        term.setTextColor(colors.red)
-        print("FAIL (" .. tostring(err) .. ")")
-        return false
-    end
-    local body = res.readAll()
-    res.close()
     local f = fs.open(dst, "wb")
     if not f then
         term.setTextColor(colors.red)
         print("WRITE ERR")
-        return false
+        return false, false
     end
     f.write(body)
     f.close()
     term.setTextColor(colors.lime)
     print(string.format("OK (%.1fKB)", #body / 1024))
-    return true
+    return true, false
 end
 
 local function fetchRepoFolderLua(folderName)
@@ -183,7 +196,7 @@ local function runPackFolderMenu(folderName, title)
             print("\nDownloading to /" .. folderName .. "/ ...")
             local okCnt = 0
             for _, fn in ipairs(targets) do
-                if downloadFile(folderName .. "/" .. fn, folderName .. "/" .. fn, false) then
+                if downloadFile(folderName .. "/" .. fn, folderName .. "/" .. fn, false, false) then
                     okCnt = okCnt + 1
                 end
             end
@@ -220,8 +233,8 @@ local function runModPacksMenu()
             runPackFolderMenu("recipes", "Recipe Packs")
         elseif sub == "3" then
             print("\nUpdating base vanilla dict & recipes...")
-            downloadFile("factory_dict.lua", "factory_dict.lua", false)
-            downloadFile("factory_recipes.lua", "factory_recipes.lua", false)
+            downloadFile("factory_dict.lua", "factory_dict.lua", false, false)
+            downloadFile("factory_recipes.lua", "factory_recipes.lua", false, false)
             term.setTextColor(colors.lime)
             print("\nBase dict & recipes updated!")
             write("Press Enter to continue...")
@@ -271,105 +284,114 @@ else
     end
 end
 
--- Entry format: { remotePath, localPath, preserveIfExists }
+-- Entry format: { remotePath, localPath, preserveIfExists, isOptional }
 local plan = {}
 if choice == "1" then
     if not fs.exists("dicts") then fs.makeDir("dicts") end
     if not fs.exists("recipes") then fs.makeDir("recipes") end
     plan = {
-        { "startup.lua",         "startup.lua",         false },
-        { "code_artifact.lua",   "code_artifact.lua",   false },
-        { "os_core.lua",         "os_core.lua",         false },
-        { "os_craft.lua",        "os_craft.lua",        false },
-        { "os_logistics.lua",    "os_logistics.lua",    false },
-        { "os_ui.lua",           "os_ui.lua",           false },
-        { "os_main.lua",         "os_main.lua",         false },
-        { "factory_config.lua",  "factory_config.lua",  true  },
-        { "factory_dict.lua",    "factory_dict.lua",    false },
-        { "factory_recipes.lua", "factory_recipes.lua", false },
+        { "startup.lua",         "startup.lua",         false, false },
+        { "code_artifact.lua",   "code_artifact.lua",   false, false },
+        { "os_core.lua",         "os_core.lua",         false, false },
+        { "os_craft.lua",        "os_craft.lua",        false, false },
+        { "os_logistics.lua",    "os_logistics.lua",    false, false },
+        { "os_ui.lua",           "os_ui.lua",           false, false },
+        { "os_main.lua",         "os_main.lua",         false, false },
+        { "factory_config.lua",  "factory_config.lua",  true,  false },
+        { "factory_dict.lua",    "factory_dict.lua",    false, false },
+        { "factory_recipes.lua", "factory_recipes.lua", false, false },
     }
 elseif choice == "2" then
     plan = {
-        { "startup_pad.lua", "startup.lua",     false },
-        { "factory_pad.lua", "factory_pad.lua", false },
-        { "pad_core.lua",    "pad_core.lua",    false },
-        { "pad_gfx.lua",     "pad_gfx.lua",     false },
-        { "pad_sprites.lua", "pad_sprites.lua", false },
-        { "pad_home.lua",    "pad_home.lua",    false },
-        { "pad_apps.lua",    "pad_apps.lua",    false },
-        { "pad_extra.lua",   "pad_extra.lua",   false },
+        { "startup_pad.lua", "startup.lua",     false, false },
+        { "factory_pad.lua", "factory_pad.lua", false, false },
+        { "pad_core.lua",    "pad_core.lua",    false, false },
+        { "pad_gfx.lua",     "pad_gfx.lua",     false, false },
+        { "pad_sprites.lua", "pad_sprites.lua", false, false },
+        { "pad_home.lua",    "pad_home.lua",    false, false },
+        { "pad_apps.lua",    "pad_apps.lua",    false, false },
+        { "pad_extra.lua",   "pad_extra.lua",   false, false },
     }
 elseif choice == "3" then
     plan = {
-        { "startup.lua", "startup.lua", false },
-        { "cc.lua",      "cc.lua",      false },
+        { "startup.lua",    "startup.lua",    false, false },
+        { "cc.lua",         "cc.lua",         false, false },
+        { "music_list.lua", "music_list.lua", true,  false },
     }
 elseif choice == "4" then
     plan = {
-        { "startup.lua",       "startup.lua",       false },
-        { "code_artifact.lua", "code_artifact.lua", false },
-        { "os_core.lua",       "os_core.lua",       false },
-        { "os_craft.lua",      "os_craft.lua",      false },
-        { "os_logistics.lua",  "os_logistics.lua",  false },
-        { "os_ui.lua",         "os_ui.lua",         false },
-        { "os_main.lua",       "os_main.lua",       false },
+        { "startup.lua",       "startup.lua",       false, false },
+        { "code_artifact.lua", "code_artifact.lua", false, false },
+        { "os_core.lua",       "os_core.lua",       false, false },
+        { "os_craft.lua",      "os_craft.lua",      false, false },
+        { "os_logistics.lua",  "os_logistics.lua",  false, false },
+        { "os_ui.lua",         "os_ui.lua",         false, false },
+        { "os_main.lua",       "os_main.lua",       false, false },
     }
 elseif choice == "5" then
     plan = {
-        { "startup_vault.lua", "startup.lua",       false },
-        { "factory_vault.lua", "factory_vault.lua", false },
-        { "vault_config.lua",  "vault_config.lua",  true  },
+        { "startup_vault.lua", "startup.lua",       false, false },
+        { "factory_vault.lua", "factory_vault.lua", false, false },
+        { "vault_config.lua",  "vault_config.lua",  true,  false },
     }
 elseif choice == "6" then
     plan = {
-        { "startup_kitchen.lua", "startup.lua",         false },
-        { "kitchen_os.lua",      "kitchen_os.lua",      false },
-        { "kitchen_config.lua",  "kitchen_config.lua",  true  },
-        { "kitchen_recipes.lua", "kitchen_recipes.lua", false },
-        { "kos_core.lua",        "kos_core.lua",        false },
-        { "kos_cook.lua",        "kos_cook.lua",        false },
-        { "kos_logistics.lua",   "kos_logistics.lua",   false },
-        { "kos_ui.lua",          "kos_ui.lua",          false },
-        { "kos_main.lua",        "kos_main.lua",        false },
+        { "startup_kitchen.lua", "startup.lua",         false, false },
+        { "kitchen_os.lua",      "kitchen_os.lua",      false, false },
+        { "kitchen_config.lua",  "kitchen_config.lua",  true,  false },
+        { "kitchen_recipes.lua", "kitchen_recipes.lua", false, false },
+        { "kos_core.lua",        "kos_core.lua",        false, false },
+        { "kos_cook.lua",        "kos_cook.lua",        false, false },
+        { "kos_logistics.lua",   "kos_logistics.lua",   false, false },
+        { "kos_ui.lua",          "kos_ui.lua",          false, false },
+        { "kos_main.lua",        "kos_main.lua",        false, false },
     }
 elseif choice == "7" then
     if not fs.exists("skyport") then fs.makeDir("skyport") end
     if not fs.exists("skyport/tapes") then fs.makeDir("skyport/tapes") end
     plan = {
-        { "startup_skyport.lua", "startup.lua",        false },
-        { "skyport_tycoon.lua",  "skyport_tycoon.lua", false },
-        { "skyport/config.lua",  "skyport/config.lua", false },
-        { "skyport/state.lua",   "skyport/state.lua",  false },
-        { "skyport/ui.lua",      "skyport/ui.lua",     false },
-        { "skyport/world.lua",   "skyport/world.lua",  false },
-        { "skyport/market.lua",  "skyport/market.lua", false },
-        { "skyport/cabin.lua",   "skyport/cabin.lua",  false },
-        { "skyport/salvage.lua", "skyport/salvage.lua", false },
-        { "skyport/pages.lua",   "skyport/pages.lua",  false },
-        { "skyport/tapes/aurora_syn.dfpwm", "skyport/tapes/aurora_syn.dfpwm", false },
-        { "skyport/tapes/cloud_jazz.dfpwm", "skyport/tapes/cloud_jazz.dfpwm", false },
-        { "skyport/tapes/desert_sun.dfpwm", "skyport/tapes/desert_sun.dfpwm", false },
-        { "skyport/tapes/nordic_fog.dfpwm", "skyport/tapes/nordic_fog.dfpwm", false },
-        { "skyport/tapes/rain_night.dfpwm", "skyport/tapes/rain_night.dfpwm", false },
-        { "skyport/tapes/sunset_hwy.dfpwm", "skyport/tapes/sunset_hwy.dfpwm", false },
+        { "startup_skyport.lua",            "startup.lua",                    false, false },
+        { "skyport_tycoon.lua",             "skyport_tycoon.lua",             false, false },
+        { "skyport/config.lua",             "skyport/config.lua",             false, false },
+        { "skyport/state.lua",              "skyport/state.lua",              false, false },
+        { "skyport/ui.lua",                 "skyport/ui.lua",                 false, false },
+        { "skyport/world.lua",              "skyport/world.lua",              false, false },
+        { "skyport/market.lua",             "skyport/market.lua",             false, false },
+        { "skyport/cabin.lua",              "skyport/cabin.lua",              false, false },
+        { "skyport/salvage.lua",            "skyport/salvage.lua",            false, false },
+        { "skyport/pages.lua",              "skyport/pages.lua",              false, false },
+        { "skyport/tapes/aurora_syn.dfpwm", "skyport/tapes/aurora_syn.dfpwm", false, true  },
+        { "skyport/tapes/cloud_jazz.dfpwm", "skyport/tapes/cloud_jazz.dfpwm", false, true  },
+        { "skyport/tapes/desert_sun.dfpwm", "skyport/tapes/desert_sun.dfpwm", false, true  },
+        { "skyport/tapes/nordic_fog.dfpwm", "skyport/tapes/nordic_fog.dfpwm", false, true  },
+        { "skyport/tapes/rain_night.dfpwm", "skyport/tapes/rain_night.dfpwm", false, true  },
+        { "skyport/tapes/sunset_hwy.dfpwm", "skyport/tapes/sunset_hwy.dfpwm", false, true  },
     }
 end
 
 print("\nDownloading...")
 local allOk = true
+local skippedOpt = 0
 for _, item in ipairs(plan) do
-    if not downloadFile(item[1], item[2], item[3]) then
+    local ok, wasSkipped = downloadFile(item[1], item[2], item[3], item[4])
+    if not ok then
         allOk = false
+    elseif wasSkipped then
+        skippedOpt = skippedOpt + 1
     end
 end
 
 if allOk then
+    if skippedOpt > 0 then
+        term.setTextColor(colors.orange)
+        print(string.format("\nNote: %d optional audio file(s) skipped.", skippedOpt))
+    end
     term.setTextColor(colors.lime)
     print("\nDone! Rebooting in 3s...")
     sleep(3)
     os.reboot()
 else
     term.setTextColor(colors.red)
-    print("\nSome files failed to download.")
+    print("\nSome required files failed to download.")
     print("Check that your repo is Public and filenames match.")
 end
