@@ -1003,9 +1003,15 @@ end
 function SKY.tavernAskRumor()
     local ss = S.shipSys; if not ss then return end
     ss.rumor = SKY.RPG_RUMORS[math.random(1, #SKY.RPG_RUMORS)]
-    local tip = math.random(6, 15)
-    S.cash = S.cash + tip
-    setNotice("打听到酒馆情报，顺手捡到桌角小费 +" .. fmtMoney(tip), colors.lime, 2.4)
+    if not ss.rumorTipClaimed then
+        ss.rumorTipClaimed = true
+        local tip = math.random(6, 15)
+        S.cash = S.cash + tip
+        S.tipProfit = (S.tipProfit or 0) + tip
+        setNotice("打听到酒馆情报，顺手捡到桌角小费 +" .. fmtMoney(tip), colors.lime, 2.6)
+    else
+        setNotice("酒馆传闻: " .. ss.rumor, colors.cyan, 2.8)
+    end
     playSfx("tick")
 end
 
@@ -2052,6 +2058,7 @@ function SKY.recruitCrew(idx)
 end
 
 function SKY.refreshStationTavern()
+    if S.shipSys then S.shipSys.rumorTipClaimed = false end
     local h = SKY.HULLS[S.flagship.hullIdx or 1] or SKY.HULLS[1]
     if h.hasTavern then
         local p1 = SKY.CREW_POOL[math.random(1, #SKY.CREW_POOL)]
