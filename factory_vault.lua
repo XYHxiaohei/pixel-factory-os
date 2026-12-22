@@ -8,7 +8,7 @@
 local CONFIG = {
     -- Language: false = pure ASCII English (works on vanilla CC:Tweaked),
     --           true  = Chinese UI (requires CC:Tweaked Unicode Support)
-    ENABLE_CN_UI        = true,
+    ENABLE_CN_UI        = false,
     CN_CHAR_WIDTH       = 2,
 
     -- Hardware bindings (override in vault_config.lua)

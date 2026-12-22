@@ -5,7 +5,7 @@
 FN = FN or {}
 
 CONFIG = {
-    ENABLE_CN_UI        = true,
+    ENABLE_CN_UI        = false,
     CN_CHAR_WIDTH       = 2,
     MONITOR             = "",
     MONITOR_TEXT_SCALE  = 0.5,

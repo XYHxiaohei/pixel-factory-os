@@ -14,7 +14,7 @@ local CONFIG = {
     -- [UI Language / 界面语言开关]
     -- false = Pure ASCII English (default, zero garbled text without Unicode mod)
     -- true  = Chinese UI (requires "CC: Tweaked Unicode Support" mod)
-    ENABLE_CN_UI       = true,
+    ENABLE_CN_UI       = false,
     CN_CHAR_WIDTH      = 2,      -- 中文字符占宽（默认 2 格全角；若字体偏窄改 1）
 
     -- 角色设置："host" | "receiver" | "remote"

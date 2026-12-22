@@ -4,7 +4,7 @@
 -- ============================================================
 
 local CONFIG = {
-    ENABLE_CN_UI    = true,
+    ENABLE_CN_UI    = false,
     CN_CHAR_WIDTH   = 2,
     FACTORY_CHANNEL = 6699,
     MUSIC_CHANNEL   = 6688,
