@@ -2,11 +2,17 @@
 
 基于 **Create（机械动力）** 与 **CC: Tweaked** 构建的 Minecraft 1.21.1 全套像素级工业中控、厨房自动化、无线终端、Hi-Fi 音乐盒与云海飞艇大亨（莫奈云港）套件。
 
-[License: MIT](https://www.google.com/search?q=.%2FLICENSE)
+[License: MIT](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FXYHxiaohei%2Fpixel-factory-os%2Fblob%2Fmain%2FLICENSE)
 
 
-&lt;!-- 建议将游戏内 4x3 大屏实机截图放入 docs/ 目录并取消下方注释 --&gt;
-&lt;!--  --&gt;
+
+## 实机预览
+
+| 工厂主控 OS（莫奈加工中心） | 2 号机独立仓库终端 |
+| :---: | :---: |
+|  |  |
+| **厨房自动化 OS（莫奈智能厨房）** | **独立像素音乐盒（Pixel 音乐）** |
+|  |  |
 
 ## 核心套件总览
 
@@ -105,6 +111,7 @@ wget run https://raw.githubusercontent.com/XYHxiaohei/pixel-factory-os/main/inst
 pixel-factory-os/
 ├── install.lua                 # 游戏内一键安装器与扩展包管理器
 ├── cc_pixel_material_you.html  # 离线网页工作台（JAR 汉化提取 + 配方编辑器）
+├── docs/                       # README 实机预览截图
 ├── factory_dict.lua            # Minecraft 1.21.1 全量原版物品/方块/流体汉化字典
 ├── factory_recipes.lua         # Create + Minecraft 1.21.1 全量原版基础配方库
 ├── dicts/                      # 模块化模组汉化扩展包
@@ -140,4 +147,4 @@ pixel-factory-os/
 
 ## 开源协议
 
-本项目基于 [MIT License](https://www.google.com/search?q=.%2FLICENSE) 开源。
+本项目基于 [MIT License](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FXYHxiaohei%2Fpixel-factory-os%2Fblob%2Fmain%2FLICENSE) 开源。
